@@ -31,6 +31,8 @@
     <p class="mt-4 text-slate-600">{{ t.query_timeout if timed_out else t.empty_results }}</p>
     {% endif %}
 
+    {% include "_archive_more.html" %}
+
     {% from "_pager.html" import pager with context %}
     {% macro sect_href(n) -%}{{ section_path }}{{ pf.query(page=n) }}{%- endmacro %}
     {{ pager(page, total_pages, sect_href, t.pager_page, section_path) }}

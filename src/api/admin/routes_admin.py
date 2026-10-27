@@ -23,7 +23,7 @@ from src.api.admin import admin_service as svc
 from src.api.admin import sources_admin as src_svc
 from src.api.cabinet import template_library_service as lib_svc
 from src.api.templating import templates
-from src.api.tiers import TIER_ORDER
+from src.domain.tiers import ASSIGNABLE_TIERS, FILTER_TIERS
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -126,6 +126,7 @@ async def admin_users(
         )
         stats = await svc.get_platform_stats(db)
         silent = await src_svc.silent_sources(db)
+        ai_map = await svc.get_tenant_ai(db, [u.tenant_id for u in users])
     page_size = svc.PAGE_SIZE
     total_pages = max(1, math.ceil(total / page_size)) if total else 1
     return templates.TemplateResponse(
@@ -143,7 +144,9 @@ async def admin_users(
             "tier": tier,
             "sort": sort_key,
             "sort_dir": sort_dir,
-            "tiers": list(TIER_ORDER),
+            "tiers": list(FILTER_TIERS),
+            "ai_map": ai_map,
+            "ai_default": svc.TenantAiRow(),
         },
     )
 
@@ -162,6 +165,10 @@ async def admin_user_detail(
         delivered_count = await svc.get_user_delivered_count(db, user.tenant_id)
         tenant_profiles = await svc.list_profiles(db, tenant_id=user.tenant_id)
         user_channels = await svc.list_user_channels(db, user.id)
+        user_ai = (await svc.get_tenant_ai(db, [user.tenant_id])).get(
+            user.tenant_id, svc.TenantAiRow()
+        )
+        archive_addon = await svc.get_archive_addon(db, user.tenant_id)
     # profile_count and len(tenant_profiles) count the same thing: all non-deleted
     # profiles of the tenant (active + disabled). The breakdown is for display only.
     profiles_active = [p for p in tenant_profiles if p.is_active]
@@ -176,7 +183,11 @@ async def admin_user_detail(
             "profiles_active": profiles_active,
             "profiles_inactive": profiles_inactive,
             "user_channels": user_channels,
-            "tiers": list(TIER_ORDER),
+            "user_ai": user_ai,
+            "archive_addon": archive_addon,
+            "ai_modes": svc.AI_MODES,
+            "ai_max_files": svc.AI_MAX_FILES,
+            "tiers": list(ASSIGNABLE_TIERS),
             "grant_days_options": _GRANT_DAYS_OPTIONS,
         },
     )
@@ -311,6 +322,136 @@ async def admin_enable_subscriber(
     return RedirectResponse(url=f"/admin/users/{uid}", status_code=303)
 
 
+def _form_str(form, key: str, default: str = "") -> str:
+    """A form field as a string (``form.get`` also returns UploadFile — which is not a string for us)."""
+    value = form.get(key)
+    return value if isinstance(value, str) else default
+
+
+@router.post("/users/bulk-ai")
+async def admin_bulk_ai(
+    request: Request,
+    session: dict = Depends(deps.require_admin),
+    session_factory: Callable = Depends(deps.get_session_factory),
+):
+    """Bulk: the step-by-step AI analysis mode and/or the number of files (like "actions" in the mail).
+
+    Target: the marked rows (``uid``) OR all by the current filter (``all_filter=1`` +
+    ``q``/``tier``). ``mode``: ``keep`` (do not change) / ``inherit`` / ``off|auto|on``;
+    ``files``: empty (do not change) / ``0`` (plan default) / ``1..30``. Audit - one row per tenant.
+    """
+    form = await request.form()
+    try:
+        mode_raw = (_form_str(form, "mode") or "keep").strip().lower()
+        mode = svc.KEEP if mode_raw == "keep" else svc.parse_ai_mode(mode_raw)
+        files_raw = _form_str(form, "files").strip()
+        files = svc.KEEP if files_raw == "" else svc.parse_ai_files(files_raw)
+    except ValueError as exc:
+        return HTMLResponse(str(exc), status_code=422)
+    if mode is svc.KEEP and files is svc.KEEP:
+        return HTMLResponse("Не выбрано, что менять", status_code=422)
+    async with session_factory() as db:
+        if form.get("all_filter"):
+            tenant_ids = await svc.list_filtered_tenant_ids(
+                db,
+                search=_form_str(form, "q"),
+                tier=_form_str(form, "tier"),
+            )
+        else:
+            uids = [u for u in form.getlist("uid") if u]
+            tenant_ids = await svc.tenant_ids_for_users(db, uids)
+        if not tenant_ids:
+            return HTMLResponse("Никто не выбран", status_code=422)
+        actor = await _actor_email(db, session)
+        await svc.set_tenant_ai(
+            db,
+            admin_uid=session.get("uid", "unknown"),
+            tenant_ids=tenant_ids,
+            mode=mode,
+            max_files=files,
+            actor_email=actor,
+            ip=_client_ip(request),
+        )
+    return RedirectResponse(url="/admin/users", status_code=303)
+
+
+@router.post("/users/{uid}/set-ai-mode")
+async def admin_set_ai_mode(
+    uid: str,
+    request: Request,
+    session: dict = Depends(deps.require_admin),
+    session_factory: Callable = Depends(deps.get_session_factory),
+):
+    form = await request.form()
+    try:
+        mode = svc.parse_ai_mode(_form_str(form, "mode"))
+    except ValueError:
+        return HTMLResponse("Неверный режим", status_code=422)
+    return await _apply_ai_settings(uid, request, session, session_factory, mode=mode)
+
+
+@router.post("/users/{uid}/set-ai-files")
+async def admin_set_ai_files(
+    uid: str,
+    request: Request,
+    session: dict = Depends(deps.require_admin),
+    session_factory: Callable = Depends(deps.get_session_factory),
+):
+    form = await request.form()
+    try:
+        files = svc.parse_ai_files(_form_str(form, "files"))
+    except ValueError:
+        return HTMLResponse("Неверное число файлов", status_code=422)
+    return await _apply_ai_settings(
+        uid, request, session, session_factory, max_files=files
+    )
+
+
+async def _apply_ai_settings(uid, request, session, session_factory, **fields):
+    async with session_factory() as db:
+        user = await svc.get_user(db, uid)
+        if user is None:
+            return HTMLResponse("Пользователь не найден", status_code=404)
+        actor = await _actor_email(db, session)
+        await svc.set_tenant_ai(
+            db,
+            admin_uid=session.get("uid", "unknown"),
+            tenant_ids=[user.tenant_id],
+            actor_email=actor,
+            ip=_client_ip(request),
+            **fields,
+        )
+    return RedirectResponse(url=f"/admin/users/{uid}", status_code=303)
+
+
+@router.post("/users/{uid}/set-archive-addon")
+async def admin_set_archive_addon(
+    uid: str,
+    request: Request,
+    session: dict = Depends(deps.require_admin),
+    session_factory: Callable = Depends(deps.get_session_factory),
+):
+    """Add-on "Archive and analytics": the whole archive + open analytics (owner 22.10)."""
+    form = await request.form()
+    value = _form_str(form, "on")
+    if value not in ("0", "1"):
+        return HTMLResponse("Неверное значение", status_code=422)
+    async with session_factory() as db:
+        user = await svc.get_user(db, uid)
+        if user is None:
+            return HTMLResponse("Пользователь не найден", status_code=404)
+        actor = await _actor_email(db, session)
+        await svc.set_archive_addon(
+            db,
+            admin_uid=session.get("uid", "unknown"),
+            tenant_id=user.tenant_id,
+            on=value == "1",
+            actor_email=actor,
+            ip=_client_ip(request),
+        )
+    return RedirectResponse(url=f"/admin/users/{uid}", status_code=303)
+
+
 @router.post("/users/{uid}/set-tier")
 async def admin_set_tier(
     uid: str,
@@ -320,7 +461,7 @@ async def admin_set_tier(
 ):
     form = await request.form()
     tier = (form.get("tier") or "").strip().lower()
-    if tier not in TIER_ORDER:
+    if tier not in ASSIGNABLE_TIERS:
         return HTMLResponse("Неверный тариф", status_code=422)
     async with session_factory() as db:
         user = await svc.get_user(db, uid)

@@ -19,72 +19,72 @@
 
   <!-- apps/api -->
   <rect x="20" y="78" width="600" height="120" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.8"/>
-  <text x="35" y="98" class="mod-ttl">apps/api/ — FastAPI, a single process</text>
-  <text x="35" y="118" class="mod-sub">routers/tg_webhook.py — receiving Telegram webhooks, routing to handlers</text>
-  <text x="35" y="133" class="mod-sub">routers/viber_webhook.py — receiving Viber Business Messages webhooks</text>
-  <text x="35" y="148" class="mod-sub">routers/cabinet.py — the REST API for the web cabinet (profiles, tenders, billing)</text>
-  <text x="35" y="163" class="mod-sub">routers/paddle_webhook.py — handling subscription.* events from Paddle</text>
-  <text x="35" y="178" class="mod-sub">handlers/ — the business logic of bot commands (start, profile, list, status)</text>
-  <text x="35" y="193" class="mod-sub">middleware/ — auth, rate limit, i18n (detecting the user’s language)</text>
+  <text x="35" y="98" class="mod-ttl">apps/api/: FastAPI, a single process</text>
+  <text x="35" y="118" class="mod-sub">routers/tg_webhook.py: receiving Telegram webhooks, routing to handlers</text>
+  <text x="35" y="133" class="mod-sub">routers/viber_webhook.py: receiving Viber Business Messages webhooks</text>
+  <text x="35" y="148" class="mod-sub">routers/cabinet.py: the REST API for the web cabinet (profiles, tenders, billing)</text>
+  <text x="35" y="163" class="mod-sub">routers/paddle_webhook.py: handling subscription.* events from Paddle</text>
+  <text x="35" y="178" class="mod-sub">handlers/: the business logic of bot commands (start, profile, list, status)</text>
+  <text x="35" y="193" class="mod-sub">middleware/: auth, rate limit, i18n (detecting the user’s language)</text>
 
   <!-- apps/parsers -->
   <rect x="20" y="210" width="600" height="115" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.8"/>
-  <text x="35" y="230" class="mod-ttl">apps/parsers/ — parsing workers</text>
-  <text x="35" y="250" class="mod-sub">jnportal/parser.py — fetch the JSON API, parse, normalize. Runs every 30 min</text>
-  <text x="35" y="265" class="mod-sub">jnportal/cpv_mapper.py — converting Serbian CPV codes to EU CPV</text>
-  <text x="35" y="280" class="mod-sub">obnova/parser.py — static HTML, BeautifulSoup (phase 2)</text>
-  <text x="35" y="295" class="mod-sub">ebrd/parser.py — RSS + REST API (phase 3)</text>
-  <text x="35" y="310" class="mod-sub">_base.py — the abstract BaseParser with fetch/parse/normalize/dedupe</text>
+  <text x="35" y="230" class="mod-ttl">apps/parsers/: parsing workers</text>
+  <text x="35" y="250" class="mod-sub">jnportal/parser.py: fetch the JSON API, parse, normalize. Runs every 30 min</text>
+  <text x="35" y="265" class="mod-sub">jnportal/cpv_mapper.py: converting Serbian CPV codes to EU CPV</text>
+  <text x="35" y="280" class="mod-sub">obnova/parser.py: static HTML, BeautifulSoup (phase 2)</text>
+  <text x="35" y="295" class="mod-sub">ebrd/parser.py: RSS + REST API (phase 3)</text>
+  <text x="35" y="310" class="mod-sub">_base.py: the abstract BaseParser with fetch/parse/normalize/dedupe</text>
 
   <!-- apps/workers -->
   <rect x="20" y="337" width="600" height="115" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
-  <text x="35" y="357" class="mod-ttl">apps/workers/ — background tasks (RQ + Redis)</text>
-  <text x="35" y="377" class="mod-sub">routing.py — matching a new tender against subscriber profiles</text>
-  <text x="35" y="392" class="mod-sub">delivery.py — sending notifications via the chosen channels (Viber/TG/Email)</text>
-  <text x="35" y="407" class="mod-sub">ai_review.py — background processing of the “Deep analysis” via Claude Opus</text>
-  <text x="35" y="422" class="mod-sub">tracker.py — deadline reminders (5/3/1/0 days) + the morning summary at 9:00</text>
-  <text x="35" y="437" class="mod-sub">billing.py — handling events from Paddle, subscription renewals/cancellations</text>
+  <text x="35" y="357" class="mod-ttl">apps/workers/: background tasks (RQ + Redis)</text>
+  <text x="35" y="377" class="mod-sub">routing.py: matching a new tender against subscriber profiles</text>
+  <text x="35" y="392" class="mod-sub">delivery.py: sending notifications via the chosen channels (Viber/TG/Email)</text>
+  <text x="35" y="407" class="mod-sub">ai_review.py: background processing of the “Deep analysis” via Claude Opus</text>
+  <text x="35" y="422" class="mod-sub">tracker.py: deadline reminders (5/3/1/0 days) + the morning summary at 9:00</text>
+  <text x="35" y="437" class="mod-sub">billing.py: handling events from Paddle, subscription renewals/cancellations</text>
 
   <!-- apps/web -->
   <rect x="20" y="464" width="600" height="100" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.8"/>
-  <text x="35" y="484" class="mod-ttl">apps/web/ — the web cabinet (FastAPI + Jinja2 + HTMX + Tailwind)</text>
-  <text x="35" y="504" class="mod-sub">templates/ — page templates (login, profiles, tenders, billing) in 3 languages</text>
-  <text x="35" y="519" class="mod-sub">static/ — Tailwind CSS, icons, minimal JS</text>
-  <text x="35" y="534" class="mod-sub">auth.py — magic-link authorization by email (no passwords)</text>
-  <text x="35" y="549" class="mod-sub">i18n/ — sr/ru/en translations via babel</text>
+  <text x="35" y="484" class="mod-ttl">apps/web/: the web cabinet (FastAPI + Jinja2 + HTMX + Tailwind)</text>
+  <text x="35" y="504" class="mod-sub">templates/: page templates (login, profiles, tenders, billing) in 3 languages</text>
+  <text x="35" y="519" class="mod-sub">static/: Tailwind CSS, icons, minimal JS</text>
+  <text x="35" y="534" class="mod-sub">auth.py: magic-link authorization by email (no passwords)</text>
+  <text x="35" y="549" class="mod-sub">i18n/: sr/ru/en translations via babel</text>
 
   <!-- libs/ -->
   <rect x="20" y="576" width="600" height="135" rx="6" fill="#fce7f3" stroke="#be185d" stroke-width="1.8"/>
-  <text x="35" y="596" class="mod-ttl">libs/ — shared libraries</text>
-  <text x="35" y="616" class="mod-sub">libs/core/db.py — the SQLAlchemy engine, RLS, migrations via Alembic</text>
-  <text x="35" y="631" class="mod-sub">libs/core/httpx_client.py — a shared HTTP client with retries, an IPv4 monkey-patch</text>
-  <text x="35" y="646" class="mod-sub">libs/core/keywords_lib_sr.py — Serbian KEYWORDS, STOP_WORDS, classify()</text>
-  <text x="35" y="661" class="mod-sub">libs/ai/anthropic_client.py — a wrapper over the Anthropic API + prompt caching</text>
-  <text x="35" y="676" class="mod-sub">libs/channels/ — the Viber/Telegram/Email/WebPush implementation via NotificationChannel</text>
-  <text x="35" y="691" class="mod-sub">libs/billing/paddle.py — a wrapper over the Paddle SDK + signature verify</text>
+  <text x="35" y="596" class="mod-ttl">libs/: shared libraries</text>
+  <text x="35" y="616" class="mod-sub">libs/core/db.py: the SQLAlchemy engine, RLS, migrations via Alembic</text>
+  <text x="35" y="631" class="mod-sub">libs/core/httpx_client.py: a shared HTTP client with retries, an IPv4 monkey-patch</text>
+  <text x="35" y="646" class="mod-sub">libs/core/keywords_lib_sr.py: Serbian KEYWORDS, STOP_WORDS, classify()</text>
+  <text x="35" y="661" class="mod-sub">libs/ai/anthropic_client.py: a wrapper over the Anthropic API + prompt caching</text>
+  <text x="35" y="676" class="mod-sub">libs/channels/: the Viber/Telegram/Email/WebPush implementation via NotificationChannel</text>
+  <text x="35" y="691" class="mod-sub">libs/billing/paddle.py: a wrapper over the Paddle SDK + signature verify</text>
 
   <!-- infra/ -->
   <rect x="20" y="723" width="600" height="100" rx="6" fill="#e0e7ff" stroke="#4338ca" stroke-width="1.8"/>
-  <text x="35" y="743" class="mod-ttl">infra/ — infrastructure (outside the docker images)</text>
-  <text x="35" y="763" class="mod-sub">docker-compose.yml — all services (caddy, api, parsers, workers, postgres, redis)</text>
-  <text x="35" y="778" class="mod-sub">Caddyfile — the Caddy configuration (TLS, reverse proxy, headers)</text>
-  <text x="35" y="793" class="mod-sub">migrations/ — Alembic DB migrations</text>
-  <text x="35" y="808" class="mod-sub">backup.sh — pg_dump + age encryption + rclone to Backblaze B2 (cron 03:00 UTC)</text>
+  <text x="35" y="743" class="mod-ttl">infra/: infrastructure (outside the docker images)</text>
+  <text x="35" y="763" class="mod-sub">docker-compose.yml: all services (caddy, api, parsers, workers, postgres, redis)</text>
+  <text x="35" y="778" class="mod-sub">Caddyfile: the Caddy configuration (TLS, reverse proxy, headers)</text>
+  <text x="35" y="793" class="mod-sub">migrations/: Alembic DB migrations</text>
+  <text x="35" y="808" class="mod-sub">backup.sh: pg_dump + age encryption + rclone to Backblaze B2 (cron 03:00 UTC)</text>
 
   <!-- docs/ -->
   <rect x="20" y="835" width="600" height="100" rx="6" fill="#f7fafc" stroke="#4a5568" stroke-width="1.8"/>
-  <text x="35" y="855" class="mod-ttl">docs/ — documentation (lives in the repo)</text>
+  <text x="35" y="855" class="mod-ttl">docs/: documentation (lives in the repo)</text>
   <text x="35" y="875" class="mod-sub">CHANGELOG.md, docs/archive/ENVIRONMENT.md, the operations runbook, DECISIONS.md (ADR)</text>
-  <text x="35" y="890" class="mod-sub">docs/archive/SOURCES.md — the list of tender platforms and the connection plan</text>
-  <text x="35" y="905" class="mod-sub">CHANNELS.md — delivery channels and the matrix “channel × plan × urgency”</text>
-  <text x="35" y="920" class="mod-sub">docs/archive/OPEN_QUESTIONS.md — questions to agree on</text>
+  <text x="35" y="890" class="mod-sub">docs/archive/SOURCES.md: the list of tender platforms and the connection plan</text>
+  <text x="35" y="905" class="mod-sub">CHANNELS.md: delivery channels and the matrix “channel × plan × urgency”</text>
+  <text x="35" y="920" class="mod-sub">docs/archive/OPEN_QUESTIONS.md: questions to agree on</text>
 
   <!-- .github/ -->
   <rect x="20" y="947" width="600" height="80" rx="6" fill="#fff5f7" stroke="#9f1239" stroke-width="1.8"/>
-  <text x="35" y="967" class="mod-ttl">.github/workflows/ — CI/CD</text>
-  <text x="35" y="987" class="mod-sub">ci.yml — on every PR: ruff, black, mypy, pytest, migration checks</text>
-  <text x="35" y="1002" class="mod-sub">deploy-staging.yml — merge into main → auto-deploy to the staging domain</text>
-  <text x="35" y="1017" class="mod-sub">deploy-prod.yml — manual approve → deploy to prod (one person)</text>
+  <text x="35" y="967" class="mod-ttl">.github/workflows/: CI/CD</text>
+  <text x="35" y="987" class="mod-sub">ci.yml: on every PR: ruff, black, mypy, pytest, migration checks</text>
+  <text x="35" y="1002" class="mod-sub">deploy-staging.yml: merge into main → auto-deploy to the staging domain</text>
+  <text x="35" y="1017" class="mod-sub">deploy-prod.yml: manual approve → deploy to prod (one person)</text>
 
   <!-- ===== RIGHT COLUMN: DB ===== -->
   <text x="650" y="65" class="col-ttl">DB structure (PostgreSQL 16)</text>
@@ -182,7 +182,7 @@
   <text x="965" y="225" class="mod-sub">Before a query from the API:</text>
   <text x="965" y="240" class="tbl-field">SET app.user_id = '...'</text>
   <text x="965" y="262" class="mod-sub">The tables tenders, tender_documents</text>
-  <text x="965" y="272" class="mod-sub">— WITHOUT RLS (public data)</text>
+  <text x="965" y="272" class="mod-sub">WITHOUT RLS (public data)</text>
 
   <!-- Indexes -->
   <rect x="950" y="295" width="310" height="180" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.8"/>
@@ -205,7 +205,7 @@
   <text x="965" y="572" class="mod-sub">• age encryption before sending</text>
   <text x="965" y="592" class="mod-sub">• Storage: Backblaze B2 (~$1.50/month)</text>
   <text x="965" y="612" class="mod-sub">• Retention: 7 days daily + 4 weekly + 12 monthly</text>
-  <text x="965" y="632" class="mod-sub">• A restore test on staging — once a month</text>
+  <text x="965" y="632" class="mod-sub">• A restore test on staging: once a month</text>
   <text x="965" y="652" class="mod-sub">• A Healthchecks.io ping on backup success</text>
 
   <!-- Sentry / monitoring -->

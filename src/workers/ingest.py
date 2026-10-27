@@ -108,16 +108,23 @@ from src.workers.news_autopost import run_forever as news_run_forever
 from src.workers.source_reconcile import SourceReconciler, due_today
 from src.workers.alsu_collector import alsu_enabled, collect_asset_sales
 from src.workers.plans_collector import collect_plans, plans_enabled
+from src.workers.tender_change_notifier import DEFAULT_CABINET_BASE_URL
 from src.workers.flow_observability import (
+    MIN_SAMPLE_FOR_COMPLETENESS_ALERT,
     CompletenessCounts,
+    CompletenessFacts,
     FlowMetricsStore,
     PassRequestStats,
     build_completeness_alerts,
+    load_completeness_facts,
     build_docs_lost_alert,
     build_rate_pass_log,
     check_tender_budget,
     count_requests,
     docs_lost_count,
+    pass_endpoints_for,
+    source_budget,
+    tender_request_budget,
 )
 from src.workers.health import (
     SourceFreshness,
@@ -694,6 +701,11 @@ class SourceResult:
     # The most expensive card of the day AMONG ALL (not only among those that exceeded
     # the budget) — otherwise “max 0” lies when budget_over_count == 0 (owner).
     budget_max: int = 0
+    # Overruns per source (only non-zero ones are written to the summary) and the most
+    # expensive card itself: its source and its limit (None — a source without a measurement).
+    budget_over_by_source: dict[str, int] = field(default_factory=dict)
+    budget_max_source: str | None = None
+    budget_max_limit: int | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -882,10 +894,10 @@ def docs_recheck_enabled() -> bool:
 
 
 def docs_recheck_max_per_pass() -> int:
-    """``INGEST_DOCS_RECHECK_MAX_PER_PASS`` → ceiling of tenders per pass (default 20).
+    """``INGEST_DOCS_RECHECK_MAX_PER_PASS`` → cap on tenders per pass (default 20).
 
-    Request budget = 2 per tender when documents are unchanged (card + list) and
-    up to 2 + ``_MAX_FILES`` (12) when they changed; all of them go through the rate gate (≤1 rps).
+    Request budget = 2 per tender when documents are unchanged (card + listing) and
+    up to 2 + ``_MAX_FILES`` (30) when changed; all through the pace gate (≤1 rps).
     """
     raw = (os.getenv("INGEST_DOCS_RECHECK_MAX_PER_PASS") or "").strip()
     try:
@@ -1332,8 +1344,27 @@ class IngestWorker:
         # a broken pass (the partial data before the failure is also indicative).
         # The threshold alerts — IMMEDIATELY and WITHOUT suppression of repeats (owner).
         logger.info(build_rate_pass_log(source_key, result.request_stats))
-        for alert_text in build_completeness_alerts(source_key, result.completeness):
-            await self._health.alert(alert_text)
+        # Facts (SQL) - only if an alert is going to be sent at all: the composition of the alerts from the facts
+        # does not depend on it; only the text changes with the facts.
+        source_name = getattr(adapter, "source_name", None)
+        cabinet_base_url = os.getenv("CABINET_BASE_URL", DEFAULT_CABINET_BASE_URL)
+        if build_completeness_alerts(
+            source_key,
+            result.completeness,
+            source_name=source_name,
+            cabinet_base_url=cabinet_base_url,
+        ):
+            alert_facts = await self._completeness_facts(
+                source_key, result.completeness
+            )
+            for alert_text in build_completeness_alerts(
+                source_key,
+                result.completeness,
+                source_name=source_name,
+                facts=alert_facts,
+                cabinet_base_url=cabinet_base_url,
+            ):
+                await self._health.alert(alert_text)
         docs_lost = docs_lost_count(result.request_stats)
         docs_lost_alert = build_docs_lost_alert(source_key, docs_lost)
         if docs_lost_alert:
@@ -1346,6 +1377,9 @@ class IngestWorker:
             budget_max=result.budget_max,
             failed=pass_failed,
             fail_streak=fail_streak if pass_failed else 0,
+            budget_over_by_source=result.budget_over_by_source,
+            budget_max_source=result.budget_max_source,
+            budget_max_limit=result.budget_max_limit,
         )
 
         logger.info(
@@ -1693,6 +1727,26 @@ class IngestWorker:
             since = enabled_at - adapter.initial_lookback
         return since, interval, row.enabled
 
+    async def _completeness_facts(
+        self, source_key: str, counts: CompletenessCounts
+    ) -> CompletenessFacts | None:
+        """Facts for the completeness alert (day, links, whether it reached the client) - after the pass.
+
+        Observation contract: a read failure does not break the pass and does not mute the alert -
+        the alert goes out without facts, marked "facts from the DB unavailable"."""
+        if counts.total < MIN_SAMPLE_FOR_COMPLETENESS_ALERT:
+            return None
+        try:
+            async with self._session_factory() as session:
+                return await load_completeness_facts(session, source_key, counts)
+        except Exception as exc:  # noqa: BLE001 - observation does not break the pass
+            logger.warning(
+                "ingest: facts for the completeness alert %s unavailable (%s)",
+                source_key,
+                type(exc).__name__,
+            )
+            return None
+
     async def _ingest(
         self, adapter: SourceAdapter, source_key: str, since: datetime | None
     ) -> SourceResult:
@@ -1707,7 +1761,14 @@ class IngestWorker:
         # of the brief, parallel to claude/jnportal-throttle).
         completeness = CompletenessCounts()
         budget_over_count = 0
+        budget_over_by_source: dict[str, int] = {}
         budget_max = 0
+        budget_max_source: str | None = None
+        budget_max_limit: int | None = None
+        # Budget per source (measured 21.10.2026): without an entry in SOURCE_BUDGETS
+        # the overrun is not checked, and list pages are subtracted by ITS set.
+        budget = source_budget(source_key)
+        pass_endpoints = pass_endpoints_for(source_key)
         # The state of the pass (STATE §1/§2, tmp/TASK_ingest_state.md): the uids
         # unfetched because of 429 in the PREVIOUS passes — we hand them to the adapter FIRST
         # (priority_uids), we remove them from the set by the fact of successful handover (below),
@@ -1787,7 +1848,9 @@ class IngestWorker:
                 try:
                     while True:
                         requests_before = request_counter.total
-                        pass_scoped_before = request_counter.pass_scoped
+                        pass_scoped_before = request_counter.pass_scoped_for(
+                            pass_endpoints
+                        )
                         documents_before = request_counter.documents
                         try:
                             raw = await batch_iter.__anext__()
@@ -1800,7 +1863,10 @@ class IngestWorker:
                         # warnings out of 151).
                         per_tender_requests = (
                             request_counter.total - requests_before
-                        ) - (request_counter.pass_scoped - pass_scoped_before)
+                        ) - (
+                            request_counter.pass_scoped_for(pass_endpoints)
+                            - pass_scoped_before
+                        )
                         per_tender_documents = (
                             request_counter.documents - documents_before
                         )
@@ -1841,15 +1907,31 @@ class IngestWorker:
                                 amount_eur=normalized.amount_eur,
                                 deadline_at=normalized.deadline_at,
                                 description=normalized.description,
+                                source_uid=source_uid,
+                                title=normalized.title,
                             )
                         if source_uid:
-                            budget_msg = check_tender_budget(
-                                source_uid, per_tender_requests, per_tender_documents
-                            )
-                            budget_max = max(budget_max, per_tender_requests)
-                            if budget_msg:
-                                logger.warning(budget_msg)
-                                budget_over_count += 1
+                            if per_tender_requests > budget_max:
+                                budget_max = per_tender_requests
+                                budget_max_source = source_key
+                                budget_max_limit = (
+                                    tender_request_budget(per_tender_documents, budget)
+                                    if budget is not None
+                                    else None
+                                )
+                            if budget is not None:
+                                budget_msg = check_tender_budget(
+                                    source_uid,
+                                    per_tender_requests,
+                                    per_tender_documents,
+                                    budget=budget,
+                                )
+                                if budget_msg:
+                                    logger.warning(budget_msg)
+                                    budget_over_count += 1
+                                    budget_over_by_source[source_key] = (
+                                        budget_over_by_source.get(source_key, 0) + 1
+                                    )
                 except Exception as exc:  # noqa: BLE001 — network/parsing → broken
                     logger.exception(
                         "ingest: fetch_batch failure of source %s", source_key
@@ -1876,6 +1958,9 @@ class IngestWorker:
                         completeness=completeness,
                         budget_over_count=budget_over_count,
                         budget_max=budget_max,
+                        budget_over_by_source=budget_over_by_source,
+                        budget_max_source=budget_max_source,
+                        budget_max_limit=budget_max_limit,
                     )
                 finally:
                     adapter.is_unchanged_probe = None  # type: ignore[attr-defined]
@@ -1901,6 +1986,9 @@ class IngestWorker:
             completeness=completeness,
             budget_over_count=budget_over_count,
             budget_max=budget_max,
+            budget_over_by_source=budget_over_by_source,
+            budget_max_source=budget_max_source,
+            budget_max_limit=budget_max_limit,
         )
 
     async def _settle_pending_by_db(

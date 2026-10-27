@@ -63,6 +63,12 @@ class Plan:
     # the cabinet yet — it will appear together with /app/analitika and must read
     # this flag, and not create a second source.
     reports: bool = False
+    # The archive window of cards/list/search, in MONTHS (owner decision 22.10.2026): a tender
+    # older than the window is shown as a teaser. ``None`` = the whole archive. Here, and not in
+    # ``_TIER_LIMITS``: this is not an AI limit but a plan flag - the showcase /plans reads it too
+    # (the "Archive" row), there is no second source of numbers. Trial = Pro rights
+    # (``effective_tier``), the add-on "Archive and analytics" lifts the window (src/domain/archive.py).
+    archive_months: Optional[int] = None
 
 
 # The values are agreed with PROFILE_LIMITS (tiers.py), _TIER_LIMITS (usage.py) and
@@ -83,6 +89,7 @@ CATALOG: tuple[Plan, ...] = (
         analytics=False,
         email=False,
         showcase=False,
+        archive_months=4,
     ),
     Plan(
         key="pro",
@@ -96,6 +103,7 @@ CATALOG: tuple[Plan, ...] = (
         checklist=True,
         draft_per_month=5,
         analytics=True,
+        archive_months=12,
     ),
     Plan(
         key="business",
@@ -209,8 +217,16 @@ FEATURE_KEYS: tuple[str, ...] = (
 # The rows of the /plans showcase (cards + “Poređenje planova”): the FEATURE_KEYS ladder
 # plus “email” — the delivery promise that is not in the cabinet ladder.
 # At the end — “reports” (Business+), also only a showcase row.
+# "ai_files" - also only the showcase: the number is read from ``usage._TIER_AI_DEFAULTS``.
+# There is no row "full analysis of long documentation" here (owner decision 22.10): step-by-step
+# analysis is off for everyone, promising it publicly would be a lie. The default key stays in the gating.
 SHOWCASE_FEATURE_KEYS: tuple[str, ...] = (
-    FEATURE_KEYS[:1] + ("email",) + FEATURE_KEYS[1:] + ("reports",)
+    FEATURE_KEYS[:1]
+    + ("email",)
+    + FEATURE_KEYS[1:4]
+    + ("ai_files",)
+    + FEATURE_KEYS[4:]
+    + ("reports", "archive")
 )
 
 
@@ -247,6 +263,22 @@ def feature_matrix(
                     "kind": "limit",
                     "on": plan.l3_per_month != 0,
                     "limit": plan.l3_per_month,  # 0=none, None=∞, int
+                }
+            )
+        elif key == "ai_files":
+            from src.ai.usage import _TIER_AI_DEFAULTS  # local import: cycle
+
+            files, _mode = _TIER_AI_DEFAULTS.get(plan.tier, (None, "off"))
+            cells.append(
+                {"key": key, "kind": "limit", "on": bool(files), "limit": files}
+            )
+        elif key == "archive":
+            cells.append(
+                {
+                    "key": key,
+                    "kind": "limit",
+                    "on": True,
+                    "limit": plan.archive_months,  # None=whole archive, int=months
                 }
             )
         elif key == "draft":

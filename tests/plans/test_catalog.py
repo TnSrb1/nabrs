@@ -289,11 +289,22 @@ def test_showcase_email_row_follows_post_trial_fact():
     The fact (REPORT_newcomer_ux, verdict B): after the trial the access_until expires and the matching (STAGE_A_SQL) sends nothing — a Free newcomer does NOT get email.
     The cabinet ladder (FEATURE_KEYS) does not carry the row — there it would be a lie for a Free granted by hand with an active access.
     """
-    assert (
-        FEATURE_KEYS[:1] + ("email",) + FEATURE_KEYS[1:] + ("reports",)
-        == SHOWCASE_FEATURE_KEYS
+    assert SHOWCASE_FEATURE_KEYS == (
+        "profiles",
+        "email",
+        "telegram",
+        "ai_match",
+        "ai_deep",
+        "ai_files",
+        "bid",
+        "checklist",
+        "draft",
+        "analytics",
+        "reports",
+        "archive",
     )
     assert "email" not in FEATURE_KEYS
+    assert "ai_files" not in FEATURE_KEYS
     row = next(r for r in comparison_matrix() if r["key"] == "email")
     assert [c["on"] for c in row["cells"]] == [True, True]  # Pro/Business
     assert get_plan("enterprise").email is True
@@ -383,3 +394,29 @@ def test_showcase_ai_rows_are_numbers_from_tier_limits():
             for lvl in ("standard", "deep", "bid", "checklist", "draft")
         ]
         assert _showcase_limits(key) == want
+
+
+def test_showcase_ai_files_row_follows_tier_defaults():
+    """ "Files in the AI analysis": Pro 12 / Business 30 - from the plan defaults."""
+    rows = {r["key"]: r for r in comparison_matrix()}
+    plans = [p.key for p in display_plans()]
+    files = dict(zip(plans, [c["limit"] for c in rows["ai_files"]["cells"]]))
+    assert files["pro"] == 12 and files["business"] == 30
+
+
+def test_showcase_has_no_full_review_row():
+    """ "Full analysis of long documentation" is not promised (owner 22.10): the step-by-step mode
+    is off for everyone. The default ``_TIER_AI_DEFAULTS`` stays in the gating - not in the showcase.
+    """
+    assert "ai_full" not in SHOWCASE_FEATURE_KEYS
+    assert "ai_full" not in FEATURE_KEYS
+    assert all(r["key"] != "ai_full" for r in comparison_matrix())
+
+
+def test_showcase_checklist_and_bid_numbers_come_from_tier_limits():
+    rows = {r["key"]: r for r in comparison_matrix()}
+    plans = [p.key for p in display_plans()]
+    chk = dict(zip(plans, [c["limit"] for c in rows["checklist"]["cells"]]))
+    bid = dict(zip(plans, [c["limit"] for c in rows["bid"]["cells"]]))
+    assert (chk["pro"], chk["business"]) == (30, 150)
+    assert (bid["pro"], bid["business"]) == (30, 150)

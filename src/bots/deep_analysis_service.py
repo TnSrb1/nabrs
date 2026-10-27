@@ -39,7 +39,13 @@ from typing import Any
 from sqlalchemy import text
 
 from src.ai import AiClient, AiRetryableError, AnalysisRequest
-from src.ai.stepwise import analyze_tender, step_recorder
+from src.ai.stepwise import (
+    analyze_for_tenant,
+    full_replaces_cache,
+    load_tenant_ai,
+    offer_full,
+    step_recorder,
+)
 from src.ai.usage import (
     _TIER_LIMITS,
     cache_lookup,
@@ -48,7 +54,7 @@ from src.ai.usage import (
     record_error_spend,
 )
 from src.bots.i18n import bot_t
-from src.bots.requirements_render import render_requirements
+from src.bots.requirements_render import render_coverage, render_requirements
 from src.bots.tg_html import split_tg_html
 from src.bots.status_service import resolve_tenant_id
 from src.domain.access import is_frozen
@@ -81,6 +87,9 @@ class DeepAnalysisResult:
     status: str  # 'success' | 'no_account' | 'gate_pro' | 'limit_exhausted'
     # | 'model_busy' | 'model_error' | 'no_tender' | 'frozen'
     html_chunks: tuple[str, ...] = ()  # ready HTML chunks for cyclic sending on success
+    # The cached analysis was not built step by step and the tenant is in auto|on mode → the bot offers
+    # "Analyze in full" (a new generation, the limit is spent as usual).
+    offer_full: bool = False
 
 
 # The default AI client (lazy singleton for on-demand).
@@ -102,6 +111,7 @@ async def run_deep_analysis(
     ai_client: AiClient | None = None,
     tier_limits: dict[str, dict[str, int | None]] | None = None,
     locale: str | None = None,
+    force_full: bool = False,
 ) -> DeepAnalysisResult:
     """Runs the on-demand L3 deep analysis for a tender at the request from the Telegram chat.
 
@@ -150,7 +160,9 @@ async def run_deep_analysis(
 
     # c. Cache (profile_id=NULL — shared per tender).
     cached_id = await cache_lookup(session, tender_id, None, "deep")
-    if cached_id is not None:
+    if cached_id is not None and not (
+        force_full and await full_replaces_cache(session, tenant_id, cached_id)
+    ):
         # Cache hit: we render without a model call.
         tender_row = (
             await session.execute(
@@ -168,7 +180,13 @@ async def run_deep_analysis(
                 tender_id,
                 chat_id,
             )
-            return DeepAnalysisResult(status="success", html_chunks=html_chunks)
+            return DeepAnalysisResult(
+                status="success",
+                html_chunks=html_chunks,
+                offer_full=offer_full(
+                    await load_tenant_ai(session, tenant_id), cached_output
+                ),
+            )
 
     # d. The §14.5 limit — we check BEFORE the model call.
     decision = await limit_decision(
@@ -206,11 +224,14 @@ async def run_deep_analysis(
     )
     try:
         # Step-wise or as before — Scout decides; steps are written to ai_usage as they run.
-        result = await analyze_tender(
+        result = await analyze_for_tenant(
+            session,
+            tenant_id,
             client,
             request,
             record_spend=step_recorder(session, tenant_id=tenant_id, level="deep"),
             documents=getattr(tender_row, "documents", None),
+            force_full=force_full,
         )
     except AiRetryableError:
         logger.warning("deep: model busy tender=%s", tender_id)
@@ -228,6 +249,7 @@ async def run_deep_analysis(
         tenant_id=tenant_id,
         level="deep",
         result=result,
+        replace_unstepwise=force_full,
     )
     if analysis_id is None:
         # IntegrityError without a found cache — an edge case, we do not block the display.
@@ -367,5 +389,8 @@ def _render_l3_chunks(title: str, output: dict, locale: str | None = None) -> li
     req_block = render_requirements(output, locale)
     if req_block:
         parts.append(req_block)
+    cov_block = render_coverage(output, locale)
+    if cov_block:
+        parts.append(cov_block)
 
     return _paginate_l3(parts)

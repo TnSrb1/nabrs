@@ -21,7 +21,12 @@ from typing import Any
 from sqlalchemy import text
 
 from src.ai import AiClient, AiRetryableError, AnalysisRequest
-from src.ai.stepwise import STEPWISE_LEVELS, analyze_tender, step_recorder
+from src.ai.stepwise import (
+    STEPWISE_LEVELS,
+    analyze_for_tenant,
+    full_replaces_cache,
+    step_recorder,
+)
 from src.ai.profile_context import format_profile_context
 from src.ai.track_record import build_track_record_context
 from src.ai.usage import (
@@ -145,6 +150,7 @@ async def precheck_generation(
     profile_id: str,
     level: str,
     tier_limits: dict[str, dict[str, int | None]] | None = None,
+    force_full: bool = False,
 ) -> str:
     """A cheap synchronous precheck BEFORE the background task is queued.
 
@@ -157,6 +163,7 @@ async def precheck_generation(
         profile_id=profile_id,
         level=level,
         tier_limits=tier_limits,
+        force_full=force_full,
     )
     return status
 
@@ -170,6 +177,7 @@ async def generate_artifact(
     level: str,
     ai_client: AiClient | None = None,
     tier_limits: dict[str, dict[str, int | None]] | None = None,
+    force_full: bool = False,
 ) -> str:
     """Generates the AI artifact of the level ``level`` for (tender, profile) under ``tid``.
 
@@ -206,6 +214,7 @@ async def generate_artifact(
         profile_id=profile_id,
         level=level,
         tier_limits=tier_limits,
+        force_full=force_full,
     )
     if status != STATUS_OK or ctx is None:
         return status
@@ -233,13 +242,16 @@ async def generate_artifact(
 
     try:
         if level in STEPWISE_LEVELS:
-            result = await analyze_tender(
+            result = await analyze_for_tenant(
+                db,
+                tid,
                 client,
                 request,
                 record_spend=step_recorder(
                     db, tenant_id=tid, level=level, after_commit=_relock
                 ),
                 documents=ctx.documents,
+                force_full=force_full,
             )
         else:
             result = await client.analyze(request)
@@ -276,6 +288,7 @@ async def generate_artifact(
         tenant_id=tid,
         level=level,
         result=result,
+        replace_unstepwise=force_full,
     )
     if analysis_id is None:
         logger.error(
@@ -345,6 +358,7 @@ async def _prepare_generation(
     profile_id: str,
     level: str,
     tier_limits: dict[str, dict[str, int | None]] | None,
+    force_full: bool = False,
 ) -> tuple[str, _GenContext | None]:
     """Gate → cache → limit → loading of the tender / profile. Returns (status, ctx|None).
 
@@ -371,7 +385,11 @@ async def _prepare_generation(
     cached_id = await cache_lookup(
         db, tender_id, None if tender_wide else profile_id, level
     )
-    if cached_id is not None:
+    if cached_id is not None and not (
+        force_full
+        and level in STEPWISE_LEVELS
+        and await full_replaces_cache(db, tid, cached_id)
+    ):
         return STATUS_ALREADY, None
 
     # The monthly limit of the level §14.5.

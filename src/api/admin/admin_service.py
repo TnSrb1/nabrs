@@ -32,7 +32,7 @@ from src.domain.access import clamp_extension_days
 from src.domain.access import extend_until
 from src.domain.access_grants import activate_pending_verification, extend_access
 from src.domain.audit import write_audit
-from src.domain.tiers import TIER_ORDER
+from src.domain.tiers import ASSIGNABLE_TIERS, TIER_ORDER
 from src.i18n_email import email_t, norm_locale
 from src.plans.catalog import parse_upgrade_plan
 
@@ -98,6 +98,21 @@ _REVOKE_ACCESS_SQL = text("SELECT app_admin_revoke_access(CAST(:tid AS uuid))")
 
 _SET_TIER_SQL = text(
     "SELECT app_admin_set_tier(CAST(:tid AS uuid), CAST(:tier AS text))"
+)
+
+# Per-tenant AI analysis (0059): read/write only through SECURITY DEFINER.
+_TENANT_AI_SQL = text("SELECT * FROM app_admin_tenant_ai(CAST(:tids AS uuid[]))")
+_SET_TENANT_AI_SQL = text(
+    "SELECT app_admin_set_tenant_ai(CAST(:tids AS uuid[]), CAST(:set_mode AS boolean), "
+    "CAST(:mode AS text), CAST(:set_files AS boolean), CAST(:files AS int))"
+)
+
+# Add-on "Archive and analytics" (0060): reading/writing the flag - SECURITY DEFINER.
+_TENANT_ARCHIVE_SQL = text(
+    "SELECT * FROM app_admin_tenant_archive(CAST(:tids AS uuid[]))"
+)
+_SET_ARCHIVE_ADDON_SQL = text(
+    "SELECT app_admin_set_archive_addon(CAST(:tids AS uuid[]), CAST(:on AS boolean))"
 )
 
 # Disabling/restoring a subscriber IN FULL (0037). Difference from revoke_access: that one
@@ -935,9 +950,9 @@ async def set_tier(
     # value with a raw DB exception at commit. We check here so that we give a clear
     # error. The router (routes_admin.admin_set_tier) validates the form separately —
     # this is defense-in-depth for direct calls to the service.
-    if tier not in TIER_ORDER:
+    if tier not in ASSIGNABLE_TIERS:
         raise ValueError(
-            f"Недопустимый тариф {tier!r}: ожидается один из {', '.join(TIER_ORDER)}."
+            f"Недопустимый тариф {tier!r}: ожидается один из {', '.join(ASSIGNABLE_TIERS)}."
         )
     await db.execute(_SET_TIER_SQL, {"tid": tenant_id, "tier": tier})
     if actor_email is not None:
@@ -1334,3 +1349,194 @@ async def reject_request(
         tenant_id,
     )
     return "rejected"
+
+
+# --------------------------------------------------------------------------- #
+# Per-tenant AI analysis: step-by-step mode and file cap (0059)
+# --------------------------------------------------------------------------- #
+
+AI_MODES: tuple[str, ...] = ("off", "auto", "on")
+AI_MAX_FILES = 30
+# "Do not change" marker for a bulk operation (None is a valid value meaning "reset to NULL").
+KEEP = object()
+
+
+@dataclass(frozen=True)
+class TenantAiRow:
+    """Current AI settings of the tenant (None = plan default)."""
+
+    stepwise: str | None = None
+    max_files: int | None = None
+
+
+def parse_ai_mode(raw: str | None):
+    """Form → mode value: ``""``/``inherit`` → None, ``off|auto|on`` → itself.
+
+    Anything else → ``ValueError`` (the router returns 422 BEFORE writing; the 0059 CHECK is the second line of defence).
+    """
+    value = (raw or "").strip().lower()
+    if value in ("", "inherit"):
+        return None
+    if value not in AI_MODES:
+        raise ValueError(f"Invalid AI mode: {value!r}")
+    return value
+
+
+def parse_ai_files(raw: str | None):
+    """Form → number of files: ``""``/``0`` → None (plan default), ``1..30`` → int."""
+    value = (raw or "").strip()
+    if value in ("", "0"):
+        return None
+    try:
+        n = int(value)
+    except ValueError:
+        raise ValueError(f"Invalid file count: {value!r}") from None
+    if not 1 <= n <= AI_MAX_FILES:
+        raise ValueError(f"The file count must be 1..{AI_MAX_FILES}")
+    return n
+
+
+async def get_tenant_ai(db, tenant_ids) -> dict[str, TenantAiRow]:
+    """AI settings for a list of tenants (SECURITY DEFINER, cross-tenant)."""
+    tids = sorted({str(t) for t in tenant_ids})
+    if not tids:
+        return {}
+    rows = (await db.execute(_TENANT_AI_SQL, {"tids": tids})).all()
+    return {str(r.tenant_id): TenantAiRow(r.ai_stepwise, r.ai_max_files) for r in rows}
+
+
+async def tenant_ids_for_users(db, user_ids) -> list[str]:
+    """tenant_id for a list of user_id (order preserved, duplicates and unknown ids skipped)."""
+    seen: dict[str, None] = {}
+    for uid in user_ids:
+        user = await get_user(db, uid)
+        if user is not None:
+            seen.setdefault(user.tenant_id, None)
+    return list(seen)
+
+
+async def list_filtered_tenant_ids(
+    db, *, search: str | None = None, tier: str | None = None
+) -> list[str]:
+    """Tenants of ALL users under the filter (not of one page) — "select all (N)"."""
+    search_norm = (search or "").strip().lower()
+    tier_norm = (tier or "").strip().lower()
+    if tier_norm and tier_norm not in TIER_ORDER:
+        tier_norm = ""
+    scan = (
+        await db.execute(_USERS_LIST_PAGED_SQL, {"limit": FILTER_SCAN_CAP, "offset": 0})
+    ).all()
+    seen: dict[str, None] = {}
+    for r in scan:
+        if _user_matches(r, search=search_norm, tier=tier_norm):
+            seen.setdefault(str(r.tenant_id), None)
+    return list(seen)
+
+
+async def set_tenant_ai(
+    db,
+    *,
+    admin_uid: str,
+    tenant_ids,
+    mode=KEEP,
+    max_files=KEEP,
+    actor_email: str | None = None,
+    ip: str | None = None,
+) -> int:
+    """Writes the mode and/or file count to tenants; an audit "was → became" for EACH tenant.
+
+    ``KEEP`` — leave the field alone; ``None`` — reset to NULL (inherit / no limit).
+    The mutation and the audit are one transaction.
+    """
+    if mode is not KEEP and mode is not None and mode not in AI_MODES:
+        raise ValueError(f"Invalid AI mode: {mode!r}")
+    if max_files is not KEEP and max_files is not None:
+        if not 1 <= max_files <= AI_MAX_FILES:
+            raise ValueError(f"The file count must be 1..{AI_MAX_FILES}")
+    tids = sorted({str(t) for t in tenant_ids})
+    if not tids or (mode is KEEP and max_files is KEEP):
+        return 0
+    before = await get_tenant_ai(db, tids)
+    changed = (
+        await db.execute(
+            _SET_TENANT_AI_SQL,
+            {
+                "tids": tids,
+                "set_mode": mode is not KEEP,
+                "mode": None if mode is KEEP else mode,
+                "set_files": max_files is not KEEP,
+                "files": None if max_files is KEEP else max_files,
+            },
+        )
+    ).scalar_one()
+    if actor_email is not None:
+        for tid in tids:
+            if tid not in before:
+                continue  # no such tenant — the function did not touch it
+            old = before[tid]
+            details: dict[str, Any] = {}
+            if mode is not KEEP:
+                details["before_ai_stepwise"] = old.stepwise
+                details["after_ai_stepwise"] = mode
+            if max_files is not KEEP:
+                details["before_ai_max_files"] = old.max_files
+                details["after_ai_max_files"] = max_files
+            await write_audit(
+                db,
+                actor=actor_email,
+                action="set_ai_settings",
+                target_tenant=tid,
+                details=details,
+                ip=ip,
+            )
+    await db.commit()
+    logger.info(
+        "admin_action=set_ai_settings admin_uid=%s tenants=%d changed=%s",
+        admin_uid,
+        len(tids),
+        changed,
+    )
+    return int(changed)
+
+
+async def get_archive_addon(db, tenant_id) -> bool:
+    """Whether the tenant has been granted the add-on "Archive and analytics" (0060)."""
+    rows = (await db.execute(_TENANT_ARCHIVE_SQL, {"tids": [str(tenant_id)]})).all()
+    return bool(rows and rows[0].archive_addon)
+
+
+async def set_archive_addon(
+    db,
+    *,
+    admin_uid: str,
+    tenant_id,
+    on: bool,
+    actor_email: str | None = None,
+    ip: str | None = None,
+) -> bool:
+    """Enables/disables the add-on for a tenant; audit "was → became". Idempotent.
+
+    Does not touch the plan or ``access_until`` (the add-on is a flag for the archive window and
+    open analytics, not a subscription). Mutation and audit - one transaction.
+    """
+    before = await get_archive_addon(db, tenant_id)
+    changed = (
+        await db.execute(_SET_ARCHIVE_ADDON_SQL, {"tids": [str(tenant_id)], "on": on})
+    ).scalar_one()
+    if actor_email is not None and changed:
+        await write_audit(
+            db,
+            actor=actor_email,
+            action="set_archive_addon",
+            target_tenant=str(tenant_id),
+            details={"before_archive_addon": before, "after_archive_addon": on},
+            ip=ip,
+        )
+    await db.commit()
+    logger.info(
+        "admin_action=set_archive_addon admin_uid=%s on=%s changed=%s",
+        admin_uid,
+        on,
+        changed,
+    )
+    return bool(changed)

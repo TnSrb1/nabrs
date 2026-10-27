@@ -36,6 +36,151 @@ class NewsItem:
 
 NEWS: tuple[NewsItem, ...] = (
     NewsItem(
+        slug="zasto-je-stiglo",
+        published=date(2026, 10, 26),
+        title={
+            "sr": "Zašto je tender stigao",
+            "en": "Why a tender reached you",
+            "ru": "Почему тендер попал в ленту",
+        },
+        body={
+            "sr": (
+                "Na kartici tendera u kabinetu sada stoji red „Podudaranje“: reči iz šablona i CPV šifra tendera koje su se poklopile, na primer „Podudaranje: gips · CPV 45421000“. Ako se nijedna reč i nijedna šifra nisu poklopile, red se ne prikazuje.",
+                "Isti red stiže i u Telegram i u e-pošti. Reči ostaju onakve kakve ste ih upisali u šablon, a CPV šifre su iz samog tendera.",
+            ),
+            "en": (
+                "On a tender card in the cabinet, the Matched line now shows what matched: the words from your template and the tender's CPV code, for example “Matched: gips · CPV 45421000”. If no word and no CPV code matched, the line is not shown.",
+                "The same line is sent in Telegram and by email. Keywords stay as you wrote them in the template, and CPV codes come from the tender itself.",
+            ),
+            "ru": (
+                "На карточке тендера в кабинете строка «Совпало» показывает, что именно сработало: слова из шаблона и CPV-код тендера, например «Совпало: gips · CPV 45421000». Если ни одно слово и ни один CPV-код не совпали, строки нет.",
+                "Та же строка приходит в Telegram и в письме. Ключевые слова остаются такими, как вы их ввели в шаблоне, а CPV-коды берутся из самого тендера.",
+            ),
+        },
+        link="/app/feed",
+        link_label={
+            "sr": "Otvori listu tendera",
+            "en": "Open your feed",
+            "ru": "Открыть ленту",
+        },
+    ),
+    NewsItem(
+        slug="arhiv-tendera",
+        published=date(2026, 10, 26),
+        title={
+            "sr": "Arhiv zatvorenih tendera po planu",
+            "en": "Archive of closed tenders by plan",
+            "ru": "Архив закрытых тендеров по тарифу",
+        },
+        body={
+            "sr": (
+                "Zatvoreni tenderi ostaju u arhivu. Koliko unazad ih vidite u punom obliku zavisi od plana: bez pretplate 4 meseca, plan Pro i probni period 12 meseci, planovi Business i Enterprise ceo arhiv.",
+                "Stariji tenderi na portalu se otvaraju u kratkom obliku: naziv, naručilac i rokovi. Za prijavljene korisnike tenderi koje su sačuvali ili koji su im stigli ostaju otvoreni u punom obliku.",
+            ),
+            "en": (
+                "Closed tenders stay in the archive. How far back you see a tender in full depends on your plan: without a subscription 4 months, the Pro plan and the trial period 12 months, the Business and Enterprise plans the full archive.",
+                "Older tenders open in a short form on the portal: title, buyer and dates. For signed-in users, tenders they have saved or that were delivered to them stay open in full.",
+            ),
+            "ru": (
+                "Закрытые тендеры остаются в архиве. Насколько назад тендер виден целиком, зависит от тарифа: без подписки 4 месяца, тариф Pro и пробный период 12 месяцев, тарифы Business и Enterprise весь архив.",
+                "Более старые тендеры на портале открываются в кратком виде: название, заказчик и сроки. Для вошедших пользователей тендеры, которые они сохранили или которые им пришли, остаются открытыми целиком.",
+            ),
+        },
+        link="/plans",
+        link_label={
+            "sr": "Pogledaj planove",
+            "en": "View plans",
+            "ru": "Смотреть тарифы",
+        },
+    ),
+    NewsItem(
+        slug="pretraga-po-broju",
+        published=date(2026, 10, 22),
+        title={
+            "sr": "Pretraga tendera po broju",
+            "en": "Find a tender by its number",
+            "ru": "Поиск тендера по номеру",
+        },
+        body={
+            "sr": (
+                "Broj tendera sada možete upisati u pretragu na portalu. Ako broj odgovara jednom tenderu, otvara se njegova kartica. Ako odgovara više tendera sa različitih izvora, prikazuje se lista. Kratki brojevi, na primer godina, uvek daju listu.",
+                "Pretraga po broju radi i u kabinetu.",
+            ),
+            "en": (
+                "You can now enter a tender number in the search on the portal. If the number matches one tender, its card opens. If it matches several tenders from different sources, a list is shown. Short numbers, such as a year, always show the list.",
+                "Number search also works in the cabinet.",
+            ),
+            "ru": (
+                "На портале теперь можно искать тендер по его номеру. Если номеру соответствует один тендер, открывается его карточка. Если несколько тендеров с разных площадок, показывается список. Короткие числа, например год, всегда дают список.",
+                "Поиск по номеру работает и в кабинете.",
+            ),
+        },
+        link="/tenderi",
+        link_label={
+            "sr": "Pretraži tendere",
+            "en": "Search tenders",
+            "ru": "Искать тендеры",
+        },
+    ),
+    NewsItem(
+        slug="sacuvaj-sa-portala",
+        published=date(2026, 10, 22),
+        title={
+            "sr": "Tender možete sačuvati direktno sa portala",
+            "en": "Save a tender straight from the portal",
+            "ru": "Сохранять тендер прямо с портала",
+        },
+        body={
+            "sr": (
+                "Na kartici tendera na portalu sada je dugme „Sačuvaj“. Prijavljeni korisnik dobija iste radnje kao u kabinetu: praćenje (podsetnik o roku), stadiju, fasciklu i belešku. Anonimni posetilac se vodi na prijavu i posle nje vraća na istu karticu.",
+                "Dugme je na javnoj kartici tendera, pa se vidi i bez prijave; radnje su dostupne tek posle prijave.",
+            ),
+            "en": (
+                "The tender card on the portal now has a Save button. Signed-in users get the same actions as in the cabinet: follow (a deadline reminder), stage, folder and note. Anonymous visitors go to sign-in and return to the same card afterwards.",
+                "The button is on the public tender card, so you can see it without signing in; the actions are available after you sign in.",
+            ),
+            "ru": (
+                "На карточке тендера на портале появилась кнопка «Сохранить». Вошедшим доступны те же действия, что в кабинете: следить (напоминание о сроке), стадия, папка и заметка. Аноним переходит на вход и возвращается на эту карточку.",
+                "Кнопка стоит на публичной карточке тендера, поэтому видна и без входа; действия становятся доступны после входа.",
+            ),
+        },
+        link="/tenderi",
+        link_label={
+            "sr": "Pretraži tendere",
+            "en": "Search tenders",
+            "ru": "Искать тендеры",
+        },
+    ),
+    NewsItem(
+        slug="sta-cita-ai",
+        published=date(2026, 10, 22),
+        title={
+            "sr": "Šta AI čita i koje su granice",
+            "en": "What the AI reads, and its limits",
+            "ru": "Что читает AI и какие есть границы",
+        },
+        body={
+            "sr": (
+                "Na stranici Pomoć, u odeljku „Šta čita AI“, sada su navedene granice čitanja. Od 22.10. AI čita do 30 fajlova po tenderu, do 15 MB po fajlu i do 300 000 karaktera ukupnog teksta. Za pojedini nalog ta granica može biti niža.",
+                "Tekst dokumentacije dolazi samo od izvora navedenih na toj stranici. Skenirani dokumenti bez tekstualnog sloja se ne čitaju, jer OCR nije uključen.",
+            ),
+            "en": (
+                "The Help page now lists the limits of what the AI reads, in the section “What the AI reads”. As of 22.10., the AI reads up to 30 files per tender, up to 15 MB per file and up to 300 000 characters of total text. For an individual account the limit may be lower.",
+                "Document text comes only from the sources listed on that page. A scanned document without a text layer is not read, because there is no OCR.",
+            ),
+            "ru": (
+                "На странице «Помощь» в разделе «Что читает AI» указаны границы разбора. На 22.10 AI читает до 30 файлов на тендер, до 15 МБ на файл и до 300 000 символов общего текста. Для отдельного аккаунта лимит может быть ниже.",
+                "Текст документации приходит только от площадок, перечисленных на той же странице. Скан без текстового слоя не читается: распознавания текста (OCR) нет.",
+            ),
+        },
+        link="/help#ai-reads",
+        link_label={
+            "sr": "Otvori pomoć",
+            "en": "Open help",
+            "ru": "Открыть помощь",
+        },
+    ),
+    NewsItem(
         slug="bih-tenderi",
         published=date(2026, 10, 20),
         title={

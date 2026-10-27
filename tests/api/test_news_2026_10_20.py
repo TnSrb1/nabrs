@@ -12,8 +12,8 @@ from src.workers.news_autopost import build_post
 _TG_LIMIT = 4096
 
 
-def test_three_new_items_head_the_list_with_literal_slugs():
-    assert [n.slug for n in NEWS[:3]] == [
+def test_three_items_of_20_10_follow_the_three_of_22_10_with_literal_slugs():
+    assert [n.slug for n in NEWS[5:8]] == [
         "bih-tenderi",
         "ai-cita-sve-dokumente",
         "otvoreni-kod",

@@ -132,6 +132,9 @@ class FakeSession:
         self.executed.append((text, params))
         if "set_config" in text or "app.current_tenant_id" in text:
             return FakeResult()  # RLS call — do not touch the queue
+        # Tenant AI settings (0059, tenants.ai_stepwise): no row → inherit env.
+        if "ai_stepwise" in text and "app_admin" not in text:
+            return FakeResult()
         # COUNT of "upcoming deadlines" (cockpit tile): scalar 0 by default, the queue
         # results are not touched — otherwise it would shift the answers prepared for the route.
         if "count(DISTINCT tn.id)" in text:
@@ -381,6 +384,7 @@ def freeze_feed_clock(monkeypatch):
     from zoneinfo import ZoneInfo
 
     from src.api import templating
+    from src.api.cabinet import feed_service
     from src.domain.tz import to_local
 
     belgrade = ZoneInfo("Europe/Belgrade")
@@ -394,7 +398,9 @@ def freeze_feed_clock(monkeypatch):
 
     def freeze(now_utc: datetime):
         _Frozen.now_utc = now_utc
+        # ``get_hot_deadlines`` counts days in feed_service, the card and the filter - in templating.
         monkeypatch.setattr(templating, "datetime", _Frozen)
+        monkeypatch.setattr(feed_service, "datetime", _Frozen)
 
         def deadline_in(days: int) -> datetime:
             day = to_local(now_utc).date() + timedelta(days=days)
@@ -405,3 +411,28 @@ def freeze_feed_clock(monkeypatch):
         return deadline_in
 
     return freeze
+
+
+@pytest.fixture(autouse=True)
+def _archive_locked_off(request, monkeypatch):
+    """The cabinet archive gate (src/api/archive_access.py) is switched off in the old tests.
+
+    Their FakeSession returns the same row for any query and does not know about the archive window;
+    the gate itself is checked by tests/api/test_archive_*.py (marker ``archive_real``)
+    and tests/db on a real PG.
+    """
+    if request.node.get_closest_marker("archive_real"):
+        return
+
+    async def _open(*args, **kwargs):
+        return False
+
+    async def _anon_window(db, session):
+        from src.domain.archive import anonymous_window_months
+
+        return anonymous_window_months()
+
+    monkeypatch.setattr("src.api.cabinet.routes_tender_ai.archive_locked", _open)
+    for mod in ("routes_tender", "routes_geo"):
+        monkeypatch.setattr(f"src.api.public.{mod}.viewer_archive_months", _anon_window)
+    monkeypatch.setattr("src.api.public.routes_tender.tender_always_open", _open)

@@ -80,7 +80,7 @@ from src.domain.tiers import effective_tier
 # --------------------------------------------------------------------------- #
 
 _TENANT_TIER_SQL = text("""
-    SELECT tier, access_until, status
+    SELECT tier, access_until, status, archive_addon
     FROM tenants
     WHERE id = CAST(:tid AS uuid)
     LIMIT 1
@@ -419,6 +419,7 @@ def narucilac_gate(
     access_until: datetime | None,
     now: datetime,
     limits: dict[str, dict[str, int | None]] | None = None,
+    archive_addon: bool = False,
 ) -> str | None:
     """A pure gate of the customers page → ``None`` | ``frozen`` | ``gate_pro``.
 
@@ -428,6 +429,8 @@ def narucilac_gate(
     """
     if is_frozen(access_until, now):
         return "frozen"
+    if archive_addon:  # add-on "Archive and analytics" (owner 22.10)
+        return None
     if not _is_pro_plus(
         effective_tier(status, tier), limits if limits is not None else _TIER_LIMITS
     ):
@@ -448,7 +451,12 @@ async def _gate(
     status_val = str(trow.status) if trow and getattr(trow, "status", None) else None
     raw_tier = str(trow.tier) if trow and trow.tier else None
     return narucilac_gate(
-        status_val, raw_tier, access_until, datetime.now(timezone.utc), limits
+        status_val,
+        raw_tier,
+        access_until,
+        datetime.now(timezone.utc),
+        limits,
+        archive_addon=bool(getattr(trow, "archive_addon", False)),
     )
 
 

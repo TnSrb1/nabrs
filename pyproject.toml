@@ -57,6 +57,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 markers = [
     "sr_default: test of the REAL default language sr (disables the legacy-ru fixture of tests/conftest.py)",
+    "archive_real: test of the REAL cabinet archive gate (disables the archive_locked stub from tests/api/conftest.py)",
 ]
 
 # --- Linter (ruff) ---

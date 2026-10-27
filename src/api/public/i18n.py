@@ -193,8 +193,9 @@ LANDING: dict[str, dict[str, object]] = {
             "dalju analizu. Obim zavisi od vašeg tarifa."
         ),
         "ai_included": (
-            "Uključeno u Pro (400 mesečno) i Business (1500). U probnom periodu — "
-            "demo: 10 automatskih AI-analiza tendera za ceo probni period, zatim samo na plaćenom tarifu."
+            "Uključeno u Pro: {ai_quick_pro} brzih AI-analiza mesečno i {ai_deep_pro} dubinskih; "
+            "u Business: {ai_quick_biz} brzih i {ai_deep_biz} dubinskih. U probnom periodu, "
+            "demo: {ai_demo} automatskih AI-analiza tendera za ceo probni period, zatim samo na plaćenom tarifu."
         ),
         "ai_features": [
             {
@@ -296,8 +297,9 @@ LANDING: dict[str, dict[str, object]] = {
             "самостоятельного анализа. Объём зависит от тарифа."
         ),
         "ai_included": (
-            "Входит в Pro (400 в месяц) и Business (1500). В пробном периоде — "
-            "демо: 10 авто-разборов тендеров на весь пробный период, дальше — только на платном тарифе."
+            "Входит в Pro: {ai_quick_pro} быстрых AI-разборов в месяц и {ai_deep_pro} глубоких; "
+            "в Business: {ai_quick_biz} быстрых и {ai_deep_biz} глубоких. В пробном периоде, "
+            "демо: {ai_demo} авто-разборов тендеров на весь пробный период, дальше только на платном тарифе."
         ),
         "ai_features": [
             {
@@ -399,8 +401,9 @@ LANDING: dict[str, dict[str, object]] = {
             "sift through yourself. The volume depends on your plan."
         ),
         "ai_included": (
-            "Included in Pro (400 a month) and Business (1500). During the trial — "
-            "a demo: 10 automatic tender analyses for the whole trial period, then only on a paid plan."
+            "Included in Pro: {ai_quick_pro} quick AI reviews a month and {ai_deep_pro} deep ones; "
+            "in Business: {ai_quick_biz} quick and {ai_deep_biz} deep. During the trial, "
+            "a demo: {ai_demo} automatic tender analyses for the whole trial period, then only on a paid plan."
         ),
         "ai_features": [
             {
@@ -566,11 +569,20 @@ PLANS: dict[str, dict] = {
             "telegram": "Obaveštenja u Telegramu",
             "ai_match": "AI-odabir i objašnjenje relevantnosti",
             "ai_deep": "Dubinska AI-analiza specifikacije",
+            "ai_files": "Datoteka dokumentacije u AI-analizi",
             "bid": "Procena: učestvovati ili ne",
             "checklist": "Ček-lista dokumenata za prijavu",
             "draft": "Nacrt ponude",
             "analytics": "Analitika naručioca, konkurenata i ponovnih nabavki",
             "reports": "Analitika i izveštaji (Excel)",
+            "archive": "Arhiva tendera",
+        },
+        "archive_months": "{n} mes.",
+        "archive_all": "ceo arhiv",
+        "archive_note": "Arhiva: bez pretplate vidljivi su tenderi iz poslednja 4 meseca; stariji se prikazuju skraćeno (naziv, naručilac, rokovi).",
+        "addon_archive": {
+            "name": "Arhiva i analitika",
+            "desc": "Dodatak koji otvara ceo arhiv tendera i analitiku naručilaca, konkurenata i ponovnih nabavki — kao u planu Business.",
         },
         "plans": {
             "free": {
@@ -663,11 +675,20 @@ PLANS: dict[str, dict] = {
             "telegram": "Уведомления в Telegram",
             "ai_match": "AI-подбор и объяснение релевантности",
             "ai_deep": "Глубокий AI-разбор спецификации",
+            "ai_files": "Файлов документации в AI-разбор",
             "bid": "Вердикт «участвовать или нет»",
             "checklist": "Чек-лист документов для заявки",
             "draft": "Черновик заявки",
             "analytics": "Аналитика заказчика, конкурентов и перезакупок",
             "reports": "Аналитика и отчёты (Excel)",
+            "archive": "Архив тендеров",
+        },
+        "archive_months": "{n} мес.",
+        "archive_all": "весь архив",
+        "archive_note": "Архив: без подписки доступны тендеры за последние 4 месяца; более старые показываются сокращённо (название, заказчик, сроки).",
+        "addon_archive": {
+            "name": "Архив и аналитика",
+            "desc": "Дополнение открывает весь архив тендеров и аналитику по заказчикам, конкурентам и повторным закупкам — как на тарифе Business.",
         },
         "plans": {
             "free": {
@@ -760,11 +781,20 @@ PLANS: dict[str, dict] = {
             "telegram": "Telegram notifications",
             "ai_match": "AI matching with relevance explanation",
             "ai_deep": "Deep AI specification analysis",
+            "ai_files": "Documentation files in the AI review",
             "bid": "Bid / no-bid verdict",
             "checklist": "Application document checklist",
             "draft": "Bid draft",
             "analytics": "Buyer, competitor & re-procurement analytics",
             "reports": "Analytics & reports (Excel)",
+            "archive": "Tender archive",
+        },
+        "archive_months": "{n} mo.",
+        "archive_all": "full archive",
+        "archive_note": "Archive: without a subscription tenders from the last 4 months are shown in full; older ones are abridged (title, buyer, dates).",
+        "addon_archive": {
+            "name": "Archive & analytics",
+            "desc": "The add-on opens the full tender archive plus buyer, competitor and re-procurement analytics, as on Business.",
         },
         "plans": {
             "free": {
@@ -896,6 +926,69 @@ HELP: dict[str, dict[str, object]] = {
                         "tier": "Pro+",
                     },
                 ],
+            },
+            {
+                "id": "ai-reads",
+                "title": "Šta AI čita",
+                "icon": "📄",
+                "body": [
+                    "AI čita tekst objave i, gde ga ima, tendersku dokumentaciju "
+                    "(tehničku specifikaciju, konkursnu dokumentaciju). Granice su ispod.",
+                ],
+                "blocks": [
+                    {
+                        "h": "Dokumentacija",
+                        "text": (
+                            "Tekst dokumentacije dolazi samo od izvora: {ai_docs_sources}. "
+                            "Kod ostalih izvora AI radi po kartici tendera: naziv, naručilac, "
+                            "opis iz objave, rok i iznos ako postoji."
+                        ),
+                    },
+                    {
+                        "h": "Fajlovi po tenderu",
+                        "text": (
+                            "Čitamo do {ai_files} fajlova po tenderu, do {ai_file_mb} MB po "
+                            "fajlu i do {ai_chars} znakova ukupnog teksta. To je gornja granica "
+                            "po podrazumevanju, za vaš nalog može biti manja."
+                        ),
+                    },
+                    {
+                        "h": "Formati",
+                        "text": (
+                            "Čitamo: {ai_read_formats}. Ne preuzimamo: {ai_skip_formats}."
+                        ),
+                    },
+                    {
+                        "h": "Skenirani dokumenti",
+                        "text": (
+                            "Skenirani fajl bez tekstualnog sloja ne čitamo, jer OCR nije "
+                            "uključen. Takav fajl ne ulazi u analizu."
+                        ),
+                    },
+                    {
+                        "h": "Dugi tekst",
+                        "text": (
+                            "Obična analiza vidi do {ai_prompt_chars} znakova teksta. Duga "
+                            "dokumentacija se čita po delovima tamo gde je taj režim uključen "
+                            "za vaš nalog."
+                        ),
+                    },
+                    {
+                        "h": "Prevod opisa",
+                        "text": (
+                            "Prevod čita prvih {ai_translate_chars} znakova opisa. Ceo tekst "
+                            "je na sajtu izvora, u kartici tendera."
+                        ),
+                    },
+                    {
+                        "h": "Iznos",
+                        "text": (
+                            "Iznos nije u svim objavama: kod dela izvora ga nema u objavi. "
+                            "Filter po iznosu takve tendere ne nalazi."
+                        ),
+                    },
+                ],
+                "sources_more": "Učestalost provere svakog izvora: na stranici izvora →",
             },
             {
                 "id": "telegram",
@@ -1307,6 +1400,70 @@ HELP: dict[str, dict[str, object]] = {
                 ],
             },
             {
+                "id": "ai-reads",
+                "title": "Что читает AI",
+                "icon": "📄",
+                "body": [
+                    "AI читает текст объявления и, где он есть, документацию тендера "
+                    "(техзадание, конкурсную документацию). Границы ниже, цифры актуальные.",
+                ],
+                "blocks": [
+                    {
+                        "h": "Документация",
+                        "text": (
+                            "Текст документации доходит только от источников: "
+                            "{ai_docs_sources}. У остальных AI работает по карточке тендера: "
+                            "название, заказчик, описание из объявления, срок и сумма, если "
+                            "указаны."
+                        ),
+                    },
+                    {
+                        "h": "Файлы на тендер",
+                        "text": (
+                            "Читаем до {ai_files} файлов на тендер, до {ai_file_mb} МБ на файл "
+                            "и до {ai_chars} символов общего текста. Это верхняя граница по "
+                            "умолчанию, для вашего аккаунта она может быть меньше."
+                        ),
+                    },
+                    {
+                        "h": "Форматы",
+                        "text": (
+                            "Читаем: {ai_read_formats}. Не скачиваем: {ai_skip_formats}."
+                        ),
+                    },
+                    {
+                        "h": "Сканы",
+                        "text": (
+                            "Скан без текстового слоя не читаем: распознавания (OCR) нет. "
+                            "Такой файл в разбор не попадает."
+                        ),
+                    },
+                    {
+                        "h": "Длинная документация",
+                        "text": (
+                            "Обычный разбор видит до {ai_prompt_chars} символов текста. "
+                            "Длинную документацию читаем по частям там, где этот режим включён "
+                            "для вашего аккаунта."
+                        ),
+                    },
+                    {
+                        "h": "Перевод описания",
+                        "text": (
+                            "Перевод берёт первые {ai_translate_chars} символов описания. "
+                            "Полный текст: на сайте площадки, ссылка в карточке тендера."
+                        ),
+                    },
+                    {
+                        "h": "Сумма",
+                        "text": (
+                            "Сумма есть не у всех тендеров: у части источников её нет в "
+                            "объявлении. Фильтр по сумме такие тендеры не находит."
+                        ),
+                    },
+                ],
+                "sources_more": "Частота проверки каждого источника: на странице источников →",
+            },
+            {
                 "id": "telegram",
                 "title": "Telegram-бот",
                 "icon": "💬",
@@ -1714,6 +1871,71 @@ HELP: dict[str, dict[str, object]] = {
                         "tier": "Pro+",
                     },
                 ],
+            },
+            {
+                "id": "ai-reads",
+                "title": "What the AI reads",
+                "icon": "📄",
+                "body": [
+                    "The AI reads the tender notice and, where it exists, the tender "
+                    "documents (specification, tender dossier). The limits are below; "
+                    "the numbers are current.",
+                ],
+                "blocks": [
+                    {
+                        "h": "Documents",
+                        "text": (
+                            "Document text comes only from: {ai_docs_sources}. For the other "
+                            "sources the AI works from the tender card: title, buyer, notice "
+                            "description, deadline, and amount when stated."
+                        ),
+                    },
+                    {
+                        "h": "Files per tender",
+                        "text": (
+                            "We read up to {ai_files} files per tender, up to {ai_file_mb} MB "
+                            "per file and up to {ai_chars} characters of total text. This is the "
+                            "default upper limit, it may be lower for your account."
+                        ),
+                    },
+                    {
+                        "h": "Formats",
+                        "text": (
+                            "We read: {ai_read_formats}. We do not download: {ai_skip_formats}."
+                        ),
+                    },
+                    {
+                        "h": "Scans",
+                        "text": (
+                            "A scan without a text layer is not read: there is no OCR. Such a "
+                            "file is not used in the analysis."
+                        ),
+                    },
+                    {
+                        "h": "Long documents",
+                        "text": (
+                            "A standard analysis sees up to {ai_prompt_chars} characters of "
+                            "text. Long documentation is read in parts where this mode is "
+                            "enabled for your account."
+                        ),
+                    },
+                    {
+                        "h": "Description translation",
+                        "text": (
+                            "The translation uses the first {ai_translate_chars} characters of "
+                            "the description. The full text is on the source site, linked from "
+                            "the tender card."
+                        ),
+                    },
+                    {
+                        "h": "Amount",
+                        "text": (
+                            "Not every tender has an amount: for some sources it is missing "
+                            "from the notice. An amount filter does not find such tenders."
+                        ),
+                    },
+                ],
+                "sources_more": "How often each source is checked: on the sources page →",
             },
             {
                 "id": "telegram",
@@ -2239,6 +2461,9 @@ TENDER: dict[str, dict[str, str]] = {
         "deadline_none": "Nije naveden",
         "add_to_calendar": "📅 U kalendar",
         "awards_title": "Odluka o dodeli",
+        "teaser_title": "Arhivski tender",
+        "teaser_text": "Ovaj tender je stariji od perioda arhive vašeg plana. Vidljivi su naziv, naručilac i rokovi; iznos, dokumentacija, AI analiza i odluka o dodeli dostupni su u planu sa dužim arhivom.",
+        "teaser_cta": "Dostupno u arhivi",
         "awards_winner": "Izabrani ponuđač",
         "awards_amount": "Vrednost ugovora",
         "awards_date": "Datum odluke",
@@ -2287,6 +2512,7 @@ TENDER: dict[str, dict[str, str]] = {
         "cta_b2_d": "Ček-lista dokumenata i kvalifikacija.",
         "cta_b3_t": "Nacrt ponude",
         "cta_b3_d": "Gotov nacrt koji samo doterate.",
+        "save_anon": "Sačuvaj",
         "cta_primary": "Počnite besplatno",
         "cta_cabinet": "Moj kabinet",
         "cta_secondary": "Cenovnik",
@@ -2315,6 +2541,9 @@ TENDER: dict[str, dict[str, str]] = {
         "deadline_none": "не указан",
         "add_to_calendar": "📅 В календарь",
         "awards_title": "Решение о присуждении",
+        "teaser_title": "Архивный тендер",
+        "teaser_text": "Этот тендер старше периода архива вашего тарифа. Видны название, заказчик и сроки; сумма, документация, AI-разбор и решение о присуждении доступны на тарифе с большим архивом.",
+        "teaser_cta": "Доступно в архиве",
         "awards_winner": "Выбранный поставщик",
         "awards_amount": "Сумма договора",
         "awards_date": "Дата решения",
@@ -2364,6 +2593,7 @@ TENDER: dict[str, dict[str, str]] = {
         "cta_b2_d": "Чек-лист документов и квалификации.",
         "cta_b3_t": "Черновик заявки",
         "cta_b3_d": "Готовый черновик — останется доработать.",
+        "save_anon": "Сохранить",
         "cta_primary": "Начать бесплатно",
         "cta_cabinet": "Мой кабинет",
         "cta_secondary": "Тарифы",
@@ -2392,6 +2622,9 @@ TENDER: dict[str, dict[str, str]] = {
         "deadline_none": "not specified",
         "add_to_calendar": "📅 Add to calendar",
         "awards_title": "Award decision",
+        "teaser_title": "Archived tender",
+        "teaser_text": "This tender is older than your plan's archive window. Title, buyer and dates are shown; the amount, documents, AI analysis and award decision are available on a plan with a longer archive.",
+        "teaser_cta": "Available in the archive",
         "awards_winner": "Selected supplier",
         "awards_amount": "Contract value",
         "awards_date": "Decision date",
@@ -2440,6 +2673,7 @@ TENDER: dict[str, dict[str, str]] = {
         "cta_b2_d": "Checklist of documents and qualifications.",
         "cta_b3_t": "Bid draft",
         "cta_b3_d": "A ready draft you just refine.",
+        "save_anon": "Save",
         "cta_primary": "Start for free",
         "cta_cabinet": "My cabinet",
         "cta_secondary": "Pricing",
@@ -2510,7 +2744,7 @@ GEO: dict[str, dict[str, str]] = {
         "not_found_title": "Kategorija ne postoji",
         "not_found_text": "Ova stranica ne postoji ili nema dovoljno tendera za prikaz.",
         "search_label": "Pretraga tendera",
-        "search_placeholder": "Pretraga: predmet, naručilac…",
+        "search_placeholder": "Naziv, reči ili broj tendera…",
         "search_submit": "Traži",
         "search_clear": "Očisti pretragu",
         "filters_summary": "Filteri",
@@ -2551,6 +2785,7 @@ GEO: dict[str, dict[str, str]] = {
         "results_heading": "Rezultati pretrage",
         "empty_results": "Nijedan tender ne odgovara zadatim filterima.",
         "query_timeout": "Pretraga je predugo trajala. Precizirajte upit: dodajte reč, region ili raspon iznosa.",
+        "archive_more": "Još {n} u arhivi — dostupno u planu sa dužim arhivom →",
     },
     "ru": {
         "hub_title": "Тендеры по категории и региону",
@@ -2605,7 +2840,7 @@ GEO: dict[str, dict[str, str]] = {
         "not_found_title": "Категория не найдена",
         "not_found_text": "Такой страницы нет или в ней недостаточно тендеров.",
         "search_label": "Поиск тендеров",
-        "search_placeholder": "Поиск: предмет, заказчик…",
+        "search_placeholder": "Название, слова или номер тендера…",
         "search_submit": "Найти",
         "search_clear": "Очистить поиск",
         "filters_summary": "Фильтры",
@@ -2646,6 +2881,7 @@ GEO: dict[str, dict[str, str]] = {
         "results_heading": "Результаты поиска",
         "empty_results": "Ни один тендер не подходит под заданные фильтры.",
         "query_timeout": "Поиск занял слишком много времени. Уточните запрос: добавьте слово, регион или диапазон суммы.",
+        "archive_more": "Ещё {n} в архиве — доступно на тарифе с большим архивом →",
     },
     "en": {
         "hub_title": "Tenders by category and region",
@@ -2700,7 +2936,7 @@ GEO: dict[str, dict[str, str]] = {
         "not_found_title": "Category not found",
         "not_found_text": "This page does not exist or does not have enough tenders yet.",
         "search_label": "Search tenders",
-        "search_placeholder": "Search: subject, contracting authority…",
+        "search_placeholder": "Title, words or tender number…",
         "search_submit": "Search",
         "search_clear": "Clear search",
         "filters_summary": "Filters",
@@ -2741,6 +2977,7 @@ GEO: dict[str, dict[str, str]] = {
         "results_heading": "Search results",
         "empty_results": "No tenders match the selected filters.",
         "query_timeout": "The search took too long. Please refine your query: add a keyword, region or amount range.",
+        "archive_more": "{n} more in the archive — available on a plan with a longer archive →",
     },
 }
 

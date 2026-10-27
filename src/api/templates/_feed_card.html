@@ -37,6 +37,9 @@
          losing the answer to this very question. #}
       <a href="/app/feed?profile_id={{ item.profile_id }}" class="fd-card__profile"
          title="{{ t.fd_profile_match_title.format(name=item.profile_name) }}">{{ item.profile_name }}</a>
+      {# Reason: what exactly matched (the words of the template and the tender's CPV). No reason -
+         no row: the card does not promise a "why" that was not computed. #}
+      {% if item.why_matched %}<p class="fd-card__customer">{{ t.why_matched }}: {{ item.why_matched }}</p>{% endif %}
     </div>
     <div class="fd-card__side fd-card__side--cols">
       <span class="fd-card__deadline">

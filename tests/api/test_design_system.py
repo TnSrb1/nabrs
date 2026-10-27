@@ -8,8 +8,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -295,14 +296,19 @@ def test_cabinet_nav_groups_tools_into_dropdown():
 # (VG-28.3b-UI) dashboard — the delivery feed + burning deadlines + AI badges
 # --------------------------------------------------------------------------- #
 
-_HOT_DEADLINE_URGENT = HotDeadline(
-    tender_id="t-1",
-    title="Набавка рачунара",
-    customer_name="Општина Нови Сад",
-    deadline_at=datetime.now(timezone.utc) + timedelta(days=1),
-    tender_url="https://portal.rs/t/1",
-    days_left=1,
-)
+
+def _hot_deadline_urgent() -> HotDeadline:
+    # Built inside the test, not at module import: the "tomorrow" deadline from the moment of import
+    # diverges from the test's "now" (see _belgrade_noon below - "tomorrow" by the Belgrade calendar).
+    return HotDeadline(
+        tender_id="t-1",
+        title="Набавка рачунара",
+        customer_name="Општина Нови Сад",
+        deadline_at=_belgrade_noon(1),
+        tender_url="https://portal.rs/t/1",
+        days_left=1,
+    )
+
 
 _FEED_ITEM_FULL = FeedItem(
     tender_id="t-1",
@@ -337,7 +343,7 @@ def test_dashboard_shows_burning_deadline_with_urgent_accent(monkeypatch):
     monkeypatch.setattr(
         routes_profiles.feed_service,
         "get_calendar_deadlines",
-        _async([_HOT_DEADLINE_URGENT]),
+        _async([_hot_deadline_urgent()]),
     )
     resp = _authed_dashboard_client().get("/app")
     assert resp.status_code == 200
@@ -414,13 +420,23 @@ def test_dashboard_todo_uses_default_badge_when_not_urgent(monkeypatch):
     assert "🏛 Град Крагујевац" in resp.text
 
 
-def _feed_item_deadline(days: int | None) -> FeedItem:
-    dl = None if days is None else datetime.now(timezone.utc) + timedelta(days=days)
+def _belgrade_noon(days: int) -> datetime:
+    """Noon in Belgrade via ``days`` calendar days - does not depend on the start-up hour.
+
+    ``now + timedelta(days=N)`` at the CEST→CET transition (25.10.2026) gives N-1 calendar days.
+    """
+    today = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Belgrade")).date()
+    return datetime.combine(
+        today + timedelta(days=days), time(12), tzinfo=ZoneInfo("Europe/Belgrade")
+    )
+
+
+def _feed_item_deadline(deadline: datetime | None) -> FeedItem:
     return FeedItem(
         tender_id="t-dl",
         title="Набавка опреме",
         customer_name="Општина Ниш",
-        deadline_at=dl,
+        deadline_at=deadline,
         tender_url="https://portal.rs/t/dl",
         profile_id="p-1",
         profile_name="Опрема",
@@ -435,9 +451,14 @@ def _feed_item_deadline(days: int | None) -> FeedItem:
     )
 
 
-def test_dashboard_feed_deadline_human_readable_soon(monkeypatch):
+def test_dashboard_feed_deadline_human_readable_soon(freeze_feed_clock, monkeypatch):
+    # 23.10 14:00 CEST → 28.10 23:00 CET: 5 calendar days.
+    freeze_feed_clock(datetime(2026, 10, 23, 12, tzinfo=timezone.utc))
+    deadline = datetime(2026, 10, 28, 22, tzinfo=timezone.utc)
     monkeypatch.setattr(
-        routes_profiles.feed_service, "get_feed_items", _async([_feed_item_deadline(5)])
+        routes_profiles.feed_service,
+        "get_feed_items",
+        _async([_feed_item_deadline(deadline)]),
     )
     resp = _authed_dashboard_client().get("/app")
     assert resp.status_code == 200
@@ -445,9 +466,14 @@ def test_dashboard_feed_deadline_human_readable_soon(monkeypatch):
     assert "badge-new" in resp.text
 
 
-def test_dashboard_feed_deadline_urgent_accent(monkeypatch):
+def test_dashboard_feed_deadline_urgent_accent(freeze_feed_clock, monkeypatch):
+    # 23.10 14:00 CEST → 24.10 23:00 CEST: 1 calendar day.
+    freeze_feed_clock(datetime(2026, 10, 23, 12, tzinfo=timezone.utc))
+    deadline = datetime(2026, 10, 24, 21, tzinfo=timezone.utc)
     monkeypatch.setattr(
-        routes_profiles.feed_service, "get_feed_items", _async([_feed_item_deadline(1)])
+        routes_profiles.feed_service,
+        "get_feed_items",
+        _async([_feed_item_deadline(deadline)]),
     )
     resp = _authed_dashboard_client().get("/app")
     assert resp.status_code == 200
@@ -459,7 +485,7 @@ def test_dashboard_feed_deadline_expired(monkeypatch):
     monkeypatch.setattr(
         routes_profiles.feed_service,
         "get_feed_items",
-        _async([_feed_item_deadline(-3)]),
+        _async([_feed_item_deadline(_belgrade_noon(-3))]),
     )
     resp = _authed_dashboard_client().get("/app")
     assert resp.status_code == 200
@@ -524,16 +550,18 @@ def test_dashboard_teaser_links_tender_to_cabinet_card(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_days_left_filter_sign_and_none():
+def test_days_left_filter_sign_and_none(freeze_feed_clock):
     from src.api.templating import _days_left
 
+    # "Now" - 23.10 14:00 CEST, frozen: literals, not "now + N days".
+    freeze_feed_clock(datetime(2026, 10, 23, 12, tzinfo=timezone.utc))
+    belgrade = ZoneInfo("Europe/Belgrade")
     assert _days_left(None) is None
-    # calendar days in Belgrade time: +3 days by the clock = +3 dates
-    assert _days_left(datetime.now(timezone.utc) + timedelta(days=3)) == 3
-    assert _days_left(datetime.now(timezone.utc) - timedelta(days=2)) < 0
-    # a naive datetime is treated as UTC (no failure)
-    naive = (datetime.now(timezone.utc) + timedelta(days=1)).replace(tzinfo=None)
-    assert _days_left(naive) >= 1
+    # calendar days in Belgrade: 26.10 (after DST 25.10) - +3 calendar days
+    assert _days_left(datetime(2026, 10, 26, 12, tzinfo=belgrade)) == 3
+    assert _days_left(datetime(2026, 10, 21, 12, tzinfo=belgrade)) == -2
+    # a naive datetime is read as UTC: 24.10 12:00 UTC → 24.10 14:00 CEST → +1 day
+    assert _days_left(datetime(2026, 10, 24, 12)) == 1
 
 
 def test_dashboard_shows_cockpit_hero_summary():

@@ -1,0 +1,4 @@
+{#- "N more in the archive → /plans": tenders outside the viewer's archive window (owner 22.10). Only the number. -#}
+{% if archived_more %}
+<p class="mt-4 text-sm text-slate-600" data-archive-more="{{ archived_more }}"><a href="/plans" class="src-link underline">{{ t.archive_more.format(n=archived_more) }}</a></p>
+{% endif %}

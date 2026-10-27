@@ -243,6 +243,11 @@ async def test_limit_exhausted_when_usage_at_cap():
     session = AsyncMock()
 
     async def _exec(sql, params=None):
+        # Tenant AI settings (tenants.ai_stepwise) — NULL/inherit; does not take a slot.
+        if "ai_stepwise" in str(sql):
+            r = MagicMock()
+            r.first.return_value = None
+            return r
         idx = call_idx[0]
         call_idx[0] += 1
         row = calls[idx] if idx < len(calls) else None
@@ -296,6 +301,11 @@ async def test_success_path_returns_html_chunks():
     session = AsyncMock()
 
     async def _exec(sql, params=None):
+        # Tenant AI settings (tenants.ai_stepwise) — NULL/inherit; does not take a slot.
+        if "ai_stepwise" in str(sql):
+            r = MagicMock()
+            r.first.return_value = None
+            return r
         idx = call_idx[0]
         call_idx[0] += 1
         row = calls[idx] if idx < len(calls) else None

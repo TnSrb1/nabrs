@@ -350,15 +350,23 @@ def _cpv_page_with_deadline(deadline_at, lang="sr"):
     return resp.text
 
 
-def test_geo_row_deadline_today_says_istice_danas():
-    # A deadline in one second — not yet expired, the calendar day is the same (days == 0).
-    html = _cpv_page_with_deadline(datetime.now(timezone.utc) + timedelta(seconds=2))
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+
+
+def test_geo_row_deadline_today_says_istice_danas(freeze_feed_clock):
+    # 23.10 23:59 CEST, deadline 23:59:50 the same day: not yet expired, days == 0.
+    # Clocks are frozen at midnight - otherwise "+20 s" crosses into tomorrow.
+    freeze_feed_clock(_utc("2026-10-23 21:59"))
+    html = _cpv_page_with_deadline(_utc("2026-10-23 21:59") + timedelta(seconds=50))
     assert "Ističe danas" in html
     assert "Još 0 dana" not in html
 
 
-def test_geo_row_deadline_in_days_still_counts_days():
-    html = _cpv_page_with_deadline(datetime.now(timezone.utc) + timedelta(days=3))
+def test_geo_row_deadline_in_days_still_counts_days(freeze_feed_clock):
+    # 23.10 14:00 CEST → deadline 26.10 23:00 CET (after DST 25.10): 3 calendar days.
+    freeze_feed_clock(_utc("2026-10-23 12:00"))
+    html = _cpv_page_with_deadline(_utc("2026-10-26 22:00"))
     assert "Još 3 dana" in html
     assert "Ističe danas" not in html
 

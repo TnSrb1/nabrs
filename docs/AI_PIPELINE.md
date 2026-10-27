@@ -2,7 +2,7 @@
 
 How a tender goes through the AI layer, from its attached files to an analysis the customer can check.
 Everything below is code in this repository; each stage names the function that does it.
-Counts and thresholds are the values in the code on **20 October 2026**.
+Counts and thresholds are the values in the code as of **October 2026**.
 
 <img src="assets/ai-pipeline-animated.svg" alt="Animated AI pipeline: documents, text extraction, gate before the call, fast verdicts, step-by-step analysis with a quote critic, and the usage ledger" width="100%">
 
@@ -11,7 +11,7 @@ Counts and thresholds are the values in the code on **20 October 2026**.
 ## 1. Documents become text
 
 A tender usually comes with a bundle of files: the call for bids, a technical specification, forms, a draft contract.
-The connector layer downloads up to **12 files** (at most **300,000 characters** of text in total) and extracts text
+The connector layer downloads up to **30 files** (at most **300,000 characters** of text in total) and extracts text
 from `.pdf`, `.doc`, `.docx`, `.odt`, `.rtf`, `.xls`, `.xlsx`, `.txt` and `.zip` archives (members are unpacked with depth and size caps).
 Each file gets one status: `ok`, `needs_ocr` (a scan without a text layer), `unsupported` or `error`.
 Files that could not be read are counted and kept in the tender's document list, so the analysis can say how much it did not see.
@@ -50,7 +50,9 @@ The plain path shows the model only the first 50,000 characters. On 19 October 2
 
 If the journal is empty, the analysis falls back to the plain path rather than paying the strong model to summarise nothing. If no step could be read, the call fails without calling the strong model.
 
-**This mode is behind a feature flag.** `AI_STEPWISE` is `off` (default), `auto` (the Scout decides) or `on` (forced, for checks). On 20 October 2026 production runs with the flag off; the plain path is used.
+**This mode is behind a feature flag, with a per-tenant override.** `AI_STEPWISE` is `off` (default), `auto` (the Scout decides) or `on` (forced, for checks). Since migration `0059` an operator can also set the mode, and a cap of 1 to 30 files per analysis, for one tenant or in bulk from the admin; an empty value inherits the flag (`resolve_mode`, `limit_files` in `src/ai/stepwise.py`). Every change is written to the audit log, and cross-tenant reads and writes go through `SECURITY DEFINER` functions only. As of 22 October 2026 production runs with the flag off and no tenant override set; the plain path is used.
+
+When a cached analysis was built by the plain path and the tenant's mode is not `off`, the page and the bot offer **Analyze in full**. That is a new, paid generation: it spends the limit as usual, and the server checks the tenant mode and the cache before the model call, so a crafted URL or callback cannot start it (`offer_full`, `full_replaces_cache`).
 
 ## 5. The ledger after the call
 
@@ -71,4 +73,5 @@ On the tender page (`src/api/templates/_ai_artifact.html`) the requirements appe
 | Critic keeps real quotes and drops invented ones | `tests/ai/test_stepwise.py` |
 | Each step is recorded; synthesis counts one unit | `tests/ai/test_stepwise_render_usage.py` |
 | Limit gate, trial demo, subscription status | `tests/ai/test_usage_limit_decision.py`, `tests/ai/test_usage_auto_limit_decision.py` |
+| Tenant mode overrides the flag; file cap; "Analyze in full" is gated | `tests/ai/test_stepwise_tenant.py`, `tests/ai/test_full_analysis.py` |
 | Failed paid steps are still recorded | `tests/ai/test_truncation_spend.py`, `tests/ai/test_stepwise.py` |

@@ -7,6 +7,7 @@ The normalization of the search text is the same :func:`src.domain.text_norm.nor
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,22 @@ MAX_CUSTOMER_LEN = 80
 #: The amount ceiling (EUR): anything larger is input garbage, not a filter.
 MAX_AMOUNT = Decimal("1000000000000")
 
+#: A source tender number: groups of digits joined by a single ``-``/``/``/``.``
+#: (``400246``, ``705477-2026``, ``705477/2026``). Letters are not a number
+#: (``OP00475468`` from worldbank does not match here: see REPORT).
+_TENDER_NUMBER_RE = re.compile(r"[0-9]+(?:[-/.][0-9]+)*")
+MIN_TENDER_NUMBER_DIGITS = 3
+#: Redirect to the card only for a long number: short ones (``2025``) coincide
+#: with years and with numbers of different sources (21.10: 4893 tenders with a 3–4-digit uid).
+MIN_REDIRECT_DIGITS = 5
+
+
+def looks_like_tender_number(q: str) -> bool:
+    """``q`` is a source tender number (``source_uid``), not words to search for."""
+    if not _TENDER_NUMBER_RE.fullmatch(q):
+        return False
+    return sum(ch.isdigit() for ch in q) >= MIN_TENDER_NUMBER_DIGITS
+
 
 @dataclass(frozen=True)
 class PortalFilters:
@@ -35,6 +52,8 @@ class PortalFilters:
     q: str = ""
     #: The folded ``q`` tokens (AND between the tokens).
     q_tokens: tuple[str, ...] = ()
+    #: ``q`` if it looks like a tender number (checked against ``source_uid``); otherwise empty.
+    number: str = ""
     #: The same tokens WITHOUT the iekavian step — for comparison with the SQL fold of the customer.
     q_tokens_plain: tuple[str, ...] = ()
     customer: str = ""
@@ -264,6 +283,7 @@ def parse_filters(
         q=q if tokens else "",
         q_tokens=tokens,
         q_tokens_plain=tokens_plain,
+        number=q if looks_like_tender_number(q) else "",
         customer=customer if customer_folded else "",
         customer_folded=customer_folded,
         region=region,

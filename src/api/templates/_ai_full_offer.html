@@ -1,0 +1,9 @@
+{# "Analyze in full": the deep/checklist cache was not built step by step, and the tenant is in
+   auto|on mode. Context: level, tender_id, profile_id, full_offer (dict level→bool).
+   A new generation spends the limit as usual; the gate is on the server BEFORE the model call. #}
+{% if full_offer is defined and full_offer and full_offer.get(level) %}
+<div class="mt-3">
+  <p class="text-xs text-slate-500 mb-2">{{ t.slot_full_hint }}</p>
+  <button type="button" class="btn-secondary" hx-post="/app/tenders/{{ tender_id }}/generate/{{ level }}?profile_id={{ profile_id }}&full=1" hx-target="#ai-slot-{{ level }}" hx-swap="outerHTML" hx-indicator="this">{{ t.slot_full_cta }}</button>
+</div>
+{% endif %}

@@ -57,3 +57,32 @@ def test_draft_shows_only_static_disclaimer(lang):
     )
     assert html.count(_DISCLAIMER[lang]) == 1
     assert "MODEL-NOTE" not in html
+
+
+@pytest.mark.parametrize(
+    "lang,fast,slow",
+    [
+        ("sr", "obično 10–60 sekundi", "do nekoliko minuta"),
+        ("ru", "обычно 10–60 секунд", "до нескольких минут"),
+        ("en", "usually 10–60 seconds", "up to a few minutes"),
+    ],
+)
+def test_empty_slot_hint_slow_only_in_stepwise_mode(lang, fast, slow):
+    t = cabinet_context_for_lang(lang)["t"]
+    tpl = templates.env.from_string('{% include "_ai_slot.html" %}')
+    base = dict(
+        level="deep",
+        tender_id="t1",
+        profile_id="p1",
+        mode="content",
+        output=None,
+        polls=0,
+        flash=None,
+        full=False,
+        t=t,
+        lang=lang,
+    )
+    plain = tpl.render(**base, slow_levels={"deep": False})
+    stepped = tpl.render(**base, slow_levels={"deep": True})
+    assert fast in plain and slow not in plain
+    assert slow in stepped and fast not in stepped

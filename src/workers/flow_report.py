@@ -36,7 +36,6 @@ from sqlalchemy import text
 
 from src.db.session import session_scope
 from src.workers.flow_observability import (
-    TENDER_REQUEST_CEILING,
     FlowMetricsStore,
     amount_missing_threshold_pct,
     deadline_missing_threshold_pct,
@@ -147,17 +146,46 @@ def build_daily_summary_text(
             f"4) Сорванных проходов: {passes_failed}, "
             f"максимум подряд {fail_streak_max}.",
             f"5) Приток за 24ч: {total} тендеров.",
-            (
-                f"Бюджет запросов на карточку: превышений {budget_over}, "
-                f"карточек за сутки не было."
-                if total == 0
-                else f"Бюджет запросов на карточку: превышений {budget_over}, "
-                f"самая дорогая карточка {budget_max} запр. "
-                f"(потолок {TENDER_REQUEST_CEILING})."
+            _budget_line(
+                total=total,
+                budget_over=budget_over,
+                budget_max=budget_max,
+                over_by_source=flow.get("budget_over_by_source") or {},
+                max_source=flow.get("budget_max_source"),
+                max_limit=flow.get("budget_max_limit"),
             ),
         ]
     )
     return "\n".join(lines)
+
+
+def _budget_line(
+    *,
+    total: int,
+    budget_over: int,
+    budget_max: int,
+    over_by_source: dict[str, int],
+    max_source: str | None,
+    max_limit: int | None,
+) -> str:
+    """Budget line: overruns per source (non-zero ones), the most expensive
+    card — with its source and ITS limit (without a measurement — it says so)."""
+    if total == 0:
+        return (
+            f"Бюджет запросов на карточку: превышений {budget_over}, "
+            "карточек за сутки не было."
+        )
+    nonzero = [f"{src}={n}" for src, n in sorted(over_by_source.items()) if n]
+    by_source = f" ({', '.join(nonzero)})" if nonzero else ""
+    head = (
+        f"Бюджет запросов на карточку: превышений {budget_over}{by_source}, "
+        f"самая дорогая карточка {budget_max} запр."
+    )
+    if max_source is None:
+        return head
+    if max_limit is None:
+        return f"{head} ({max_source}, без замера бюджета)."
+    return f"{head} ({max_source}, бюджет {max_limit})."
 
 
 class FlowReportWorker:

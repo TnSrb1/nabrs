@@ -109,6 +109,7 @@ _PULSE_SQL = text(f"""
         JOIN tenders_normalized tn ON tn.id = o.tender_id
         JOIN profiles p ON p.id = o.profile_id
         WHERE p.tenant_id = CAST(:tid AS uuid)
+          AND p.deleted_at IS NULL
           AND {feed_service._STATUS_IN}
           AND {feed_service._EVENT_TS} >= now() - CAST(:days || ' days' AS interval)
           AND {feed_service._CURRENT_ONLY_PREDICATE}

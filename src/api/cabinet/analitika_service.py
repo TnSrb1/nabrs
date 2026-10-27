@@ -82,20 +82,27 @@ MEASURE_ORDER: tuple[str, ...] = (
 
 
 def analytics_gate(
-    status: str | None, tier: str | None, access_until: datetime | None, now: datetime
+    status: str | None,
+    tier: str | None,
+    access_until: datetime | None,
+    now: datetime,
+    archive_addon: bool = False,
 ) -> str | None:
-    """Gate of new analytics → ``None`` (allowed) | ``frozen`` | ``gate_business``.
+    """Gate for the new analytics → ``None`` (allowed) | ``frozen`` | ``gate_business``.
 
-    The freeze FIRST. The trial is a separate branch: ``effective_tier`` gives the trial
-    Pro rights, and Business analytics on the trial is the owner’s decision of 10.10.2026.
+    Freeze FIRST. Trial is a separate branch: ``effective_tier`` gives the trial
+    Pro rights, and Business analytics on trial is an owner decision of 10.10.2026.
 
-    The tier is decided by the catalog flag ``Plan.reports`` (#640, SSOT of the showcase and the gate):
-    effective tier → plan (``tier_to_plan_key``) → ``.reports``. There is no second
-    list of tiers here.
+    The plan is decided by the catalog flag ``Plan.reports`` (#640, SSOT of the showcase and the gate):
+    effective plan → plan (``tier_to_plan_key``) → ``.reports``. There is no second
+    list of plans here.
+
+    The add-on "Archive and analytics" (``archive_addon``, owner 22.10) opens analytics
+    as Business; without it the plan behaviour did not change (matrix guard test).
     """
     if is_frozen(access_until, now):
         return "frozen"
-    if (status or "").strip().lower() == "trial":
+    if (status or "").strip().lower() == "trial" or archive_addon:
         return None
     plan = get_plan(tier_to_plan_key(effective_tier(status, tier)))
     if plan is not None and plan.reports:
@@ -112,6 +119,7 @@ async def _gate(db, tid: str) -> str | None:
         getattr(row, "tier", None),
         getattr(row, "access_until", None),
         datetime.now(timezone.utc),
+        archive_addon=bool(getattr(row, "archive_addon", False)),
     )
 
 

@@ -64,6 +64,9 @@ class _Session:
         # the results queue (empty → there is no track-record block).
         if "tender_user_status" in sql:
             return _Result()
+        # Tenant AI settings (tenants.ai_stepwise) — NULL/inherit, does not touch the queue.
+        if "ai_stepwise" in sql:
+            return _Result()
         return self._results.pop(0) if self._results else _Result()
 
     async def commit(self):

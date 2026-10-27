@@ -342,7 +342,10 @@ def build_view(
         # “rows”, not “items”: in Jinja `top.items` is the dict method, not a key.
         "rows": [
             {
-                "href": f"/app/tenders/{i['id']}",
+                # Public card: the tender is market-wide, it has no client profile
+                # (cabinet /app/tenders/{id} without profile_id = 404, #881). Language -
+                # in the template (?lang=), in the same place as the chrome.
+                "href": f"/tender/{i['id']}",
                 "title": i["title"],
                 "customer": i["customer"],
                 "amount": _fmt_num(i["amount_eur"]),
@@ -359,7 +362,7 @@ def build_view(
         "total": _fmt_num(aw["total_rsd"]) if aw and aw["total_rsd"] else None,
         "top": (
             {
-                "href": f"/app/tenders/{aw['top']['tender_id']}",
+                "href": f"/tender/{aw['top']['tender_id']}",
                 "customer": aw["top"]["customer"],
                 "amount": _fmt_num(aw["top"]["amount_rsd"]),
             }

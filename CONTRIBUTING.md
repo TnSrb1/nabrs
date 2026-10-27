@@ -1,6 +1,6 @@
 # Contributing
 
-Private project — contributions come from the core team and its agents.
+Private project: contributions come from the core team and its agents.
 
 ## Flow
 
@@ -14,13 +14,13 @@ Private project — contributions come from the core team and its agents.
 4. Open a **draft** pull request; describe what was checked and how.
 5. Review + own gate run → squash merge.
 
-## RED paths — merged only by the owner
+## RED paths: merged only by the owner
 
 `alembic/`, `deploy/`, `docker-compose*`, `Caddyfile`, `.github/workflows/`, auth/security, billing, `infra/config.yaml`, `infra/secrets`, `docs/DECISIONS.md`.
 
 ## Rules that save the most time
 
-- Never pipe tests into `tail` before a commit — the exit code is lost.
+- Never pipe tests into `tail` before a commit: the exit code is lost.
 - New files must be in the index (`git status`), otherwise production will not start.
 - New test → mutation check: remove the fix, the test must go red.
 - New dependency → upper version bound in `pyproject.toml`.

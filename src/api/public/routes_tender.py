@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from src.api import deps, repo
+from src.api.archive_access import tender_always_open, viewer_archive_months
+from src.api.cabinet import workflow_service
 from src.api.config import CabinetSettings
 from src.api.public import geo_cache
 from src.api.public.i18n import GEO, TENDER, public_context
@@ -20,6 +22,7 @@ from src.api.templating import templates
 from src.api.public.sources_view import fill_sources
 from src.api.public.trial_text import fill_trial
 from src.domain.actuality import no_deadline_is_fresh
+from src.domain.archive import anonymous_window_months, is_archived
 from src.domain.classifications import cpv_division
 from src.domain.ids import canonical_uuid
 from src.domain import ics
@@ -153,6 +156,16 @@ async def tender_ics(
         tender = await repo.get_tender(db, canon)
     if tender is None or tender.deadline_at is None:
         raise HTTPException(status_code=404)
+    # The "To calendar" button exists only for a tender with a future deadline, and that one does not get into the archive under
+    # any window; a link to a long-closed one → 404 (Free window, no session).
+    if is_archived(
+        tender.deadline_at,
+        getattr(tender, "published_at", None),
+        getattr(tender, "first_seen_at", None),
+        datetime.now(timezone.utc),
+        anonymous_window_months(),
+    ):
+        raise HTTPException(status_code=404)
     base = settings.cabinet_base_url.rstrip("/")
     event = ics.TenderEvent(
         tender_id=str(tender.id),
@@ -207,16 +220,42 @@ async def tender_page(
         alts = await repo.count_canonical_alts(
             db, tender.canonical_tender_id, tender.id
         )
+        # Archive by plan (owner 22.10): outside the viewer's window - the teaser (title, customer,
+        # dates). Exception: a tender saved or delivered to the tenant is always open.
+        months = await viewer_archive_months(db, session)
+        teaser = is_archived(
+            getattr(tender, "deadline_at", None),
+            getattr(tender, "published_at", None),
+            getattr(tender, "first_seen_at", None),
+            datetime.now(timezone.utc),
+            months,
+        )
+        if teaser and session is not None:
+            teaser = not await tender_always_open(db, session["tid"], str(tender.id))
         analysis = None
+        awards: list = []
         if session is not None:
             await repo.set_tenant(db, session["tid"])
-            analysis = await repo.get_tender_ai_analysis(db, tender.id, session["tid"])
+            if not teaser:
+                analysis = await repo.get_tender_ai_analysis(
+                    db, tender.id, session["tid"]
+                )
         related_links = await _related_links(db, tender, base, ctx["lang"])
-        # The award decision — only a date that has passed (today in Belgrade time).
-        awards = await repo.get_tender_awards(
-            db, tender.id, to_local(datetime.now(timezone.utc)).date()
-        )
+        if not teaser:
+            # The award decision — only a date that has passed (today in Belgrade time).
+            awards = await repo.get_tender_awards(
+                db, tender.id, to_local(datetime.now(timezone.utc)).date()
+            )
         source_name = await source_label(db, getattr(tender, "source_key", None))
+        # The "save" block of a logged-in user - the same context as the cabinet card
+        # (_render_actions): state, folders. Anonymous → None, there is no block with buttons.
+        actions = (
+            None
+            if session is None
+            else await workflow_service.get_tender_actions_context(
+                db, tenant_id=session["tid"], tender_id=str(tender.id)
+            )
+        )
 
     # Canonical / og:url — from CABINET_BASE_URL, NOT from request.url_for: behind the proxy
     # uvicorn sees http, while production serves https (the project rules, fact 26.09.2026).
@@ -252,7 +291,9 @@ async def tender_page(
                 datetime.now(timezone.utc),
             ),
             "analysis": analysis,
+            "teaser": teaser,
             "authed": session is not None,
+            "actions": actions,
             "canonical_url": canonical_url,
             "json_ld": json_ld_list,
             "related_links": related_links,

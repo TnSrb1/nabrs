@@ -4,7 +4,7 @@ Published 21 October 2026. A snapshot of the private TenderSRB repository (see [
 
 ## What is in this snapshot
 
-- **The application as it runs in production:** web app and public catalogue (`src/api/`), Telegram bot (`src/bots/`), the worker processes (`src/workers/`), the AI layer (`src/ai/`), the database layer and 58 migrations (`src/db/`, `alembic/`).
+- **The application as it runs in production:** web app and public catalogue (`src/api/`), Telegram bot (`src/bots/`), the worker processes (`src/workers/`), the AI layer (`src/ai/`), the database layer and 60 migrations (`src/db/`, `alembic/`).
 - **Documentation written for readers:**
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): bird's-eye view, code map and eleven invariants, each tied to the code and the test that hold it;
   - [`docs/AI_PIPELINE.md`](docs/AI_PIPELINE.md): the AI path of a tender, from documents to the usage ledger;
@@ -23,9 +23,11 @@ Published 21 October 2026. A snapshot of the private TenderSRB repository (see [
 
 ## Changes since the previous snapshot
 
-- Added the architecture document with invariants.
-- Added `docs/rules/` (three rule files).
-- README: three badges instead of thirteen, the AI verdict screenshot at the top, a Limitations section.
+- Search by source tender number (`source_uid`); a long number matching one tender opens its card.
+- Per-tenant step-by-step AI mode and file cap (migration `0059`, admin card and bulk panel), and the **Analyze in full** offer.
+- Public help page on what the AI reads, and per-plan quick/deep allowances on the home page, filled from code constants and pinned by a test.
+- Request budget per card is now measured per source instead of one number for all; the documentation cap is 30 files.
+- Architecture document with invariants, `docs/rules/` (three rule files), a shorter README with the AI verdict screenshot first and a Limitations section.
 
 ## Licence
 

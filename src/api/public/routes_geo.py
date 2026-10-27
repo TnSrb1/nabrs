@@ -13,18 +13,24 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from src.api import deps, repo
+from src.api.archive_access import viewer_archive_months
 from src.api.cabinet.library_sectors import cpv_label
 from src.api.config import CabinetSettings
 from src.api.pager import page_param
 from src.api.public import cpv_directory, geo_cache
 from src.api.public.sources_view import placeholders_for
-from src.api.public.portal_filters import SORT_KEYS, PortalFilters, parse_filters
+from src.api.public.portal_filters import (
+    MIN_REDIRECT_DIGITS,
+    SORT_KEYS,
+    PortalFilters,
+    parse_filters,
+)
 from src.api.public.i18n import GEO, TENDER, public_context, seo_canonical_and_hreflang
 from src.api.templating import templates
 from src.domain.indexing import INDEX_CPV_GROUP_MIN_TENDERS
@@ -165,7 +171,7 @@ def _is_query_canceled(exc: DBAPIError) -> bool:
 
 
 async def _portal_listing(
-    db, pf: PortalFilters, page: int, **scope: str
+    db, pf: PortalFilters, page: int, **scope: Any
 ) -> tuple[int, Sequence[Any], int, bool]:
     """The page + the counter → ``(page, rows, found, timed_out)``.
 
@@ -181,7 +187,7 @@ async def _portal_listing(
 
 
 async def _portal_query(
-    db, pf: PortalFilters, page: int, **scope: str
+    db, pf: PortalFilters, page: int, **scope: Any
 ) -> tuple[Sequence[Any], int, bool]:
     """The page + the counter under ``statement_timeout`` → ``(rows, found, timed_out)``.
 
@@ -211,6 +217,22 @@ async def _portal_query(
         await db.rollback()
         return [], 0, True
     return rows, found, False
+
+
+async def _archived_more(db, pf: PortalFilters, **scope: Any) -> int:
+    """How many found tenders are hidden by the viewer's archive window ("N more in the archive → /plans").
+
+    Only the number - the data of hidden tenders is not read. Timeout → 0 (the hint
+    is optional, the page is not broken).
+    """
+    try:
+        return await repo.count_portal_tenders(db, pf, only_archived=True, **scope)
+    except DBAPIError as exc:
+        if not _is_query_canceled(exc):
+            raise
+        logger.warning("archive hint timeout: %s", type(exc.orig or exc).__name__)
+        await db.rollback()
+        return 0
 
 
 def _total_pages(found: int) -> int:
@@ -285,19 +307,37 @@ async def geo_hub(
     session=Depends(deps.get_optional_session),
     settings: CabinetSettings = Depends(deps.get_settings),
     session_factory: Callable = Depends(deps.get_session_factory),
-) -> HTMLResponse:
+) -> Response:
     ctx = public_context(request)
     t = GEO[ctx["lang"]]
     base = settings.cabinet_base_url.rstrip("/")
     open_rows: Sequence[Any] = []
     found = 0
     timed_out = False
+    archived_more = 0
     async with session_factory() as db:
+        months = await viewer_archive_months(db, session)
         cpv_stats = _localize_cpv(await geo_cache.get_cpv_stats(db), ctx["lang"])
         reg_stats = await geo_cache.get_region_stats(db)
         pf = await _load_filters(request, db, allow_region=True)
+        if pf.number and sum(ch.isdigit() for ch in pf.number) >= MIN_REDIRECT_DIGITS:
+            # The long number of exactly one tender VISIBLE in the list (the same filters,
+            # including country and "current") → straight to its card; several
+            # (different sources), none, or a short number (a year) → the list
+            # (the number is also in the text search). ``lang`` survives the redirect:
+            # the showcase language is resolved by the query parameter (i18n.md).
+            ids = await repo.tender_ids_by_source_uid(db, pf)
+            if len(ids) == 1:
+                target = f"/tender/{ids[0]}"
+                if pf.lang:
+                    target += f"?lang={pf.lang}"
+                return RedirectResponse(target, status_code=303)
         if pf.active:
-            page, open_rows, found, timed_out = await _portal_listing(db, pf, page)
+            page, open_rows, found, timed_out = await _portal_listing(
+                db, pf, page, archive_months=months
+            )
+            if not timed_out:
+                archived_more = await _archived_more(db, pf, archive_months=months)
         else:
             # Without filters the hub does not page: page 1, the canonical without ?page=.
             page = 1
@@ -315,6 +355,7 @@ async def geo_hub(
             "tender_t": TENDER[ctx["lang"]],
             "open_rows": open_rows,
             "found": found,
+            "archived_more": archived_more,
             "timed_out": timed_out,
             "page": page,
             "total_pages": _total_pages(found),
@@ -350,15 +391,24 @@ async def _geo_cpv_group(
     division = group[:2]
 
     async with session_factory() as db:
+        months = await viewer_archive_months(db, session)
         groups = (await geo_cache.get_cpv_directory(db))["groups"]
         entry = groups.get(group) or {"total": 0, "open": 0, "open_sum_eur": None}
         pf = await _load_filters(request, db, allow_region=True)
         found = entry["open"]
         open_rows: Sequence[Any]
         closed_rows: Sequence[Any]
+        archived_more = 0
         if pf.active:
             page, open_rows, found, timed_out = await _portal_listing(
-                db, pf, page, cpv_division=group
+                db, pf, page, cpv_division=group, archive_months=months
+            )
+            archived_more = (
+                0
+                if timed_out
+                else await _archived_more(
+                    db, pf, cpv_division=group, archive_months=months
+                )
             )
             closed_rows = []
         else:
@@ -367,7 +417,9 @@ async def _geo_cpv_group(
                 db, group, (page - 1) * PAGE_SIZE, PAGE_SIZE
             )
             closed_rows = (
-                await repo.list_closed_tenders_by_cpv(db, group, CLOSED_LIMIT)
+                await repo.list_closed_tenders_by_cpv(
+                    db, group, CLOSED_LIMIT, archive_months=months
+                )
                 if page == 1
                 else []
             )
@@ -404,6 +456,7 @@ async def _geo_cpv_group(
             # A thin group (below the threshold) and output with filters — outside the index.
             "noindex": pf.active or entry["total"] < INDEX_CPV_GROUP_MIN_TENDERS,
             "found": found,
+            "archived_more": archived_more,
             "timed_out": timed_out,
             "t": t,
             "tender_t": TENDER[lang],
@@ -457,6 +510,7 @@ async def geo_cpv_section(
     timed_out = False
 
     async with session_factory() as db:
+        months = await viewer_archive_months(db, session)
         stats = _localize_cpv(await geo_cache.get_cpv_stats(db), ctx["lang"])
         entry = stats.get(division)
         if entry is None or entry["total"] < MIN_TENDERS_FOR_PAGE:
@@ -466,9 +520,17 @@ async def geo_cpv_section(
         found = entry["open"]
         open_rows: Sequence[Any]
         closed_rows: Sequence[Any]
+        archived_more = 0
         if pf.active:
             page, open_rows, found, timed_out = await _portal_listing(
-                db, pf, page, cpv_division=division
+                db, pf, page, cpv_division=division, archive_months=months
+            )
+            archived_more = (
+                0
+                if timed_out
+                else await _archived_more(
+                    db, pf, cpv_division=division, archive_months=months
+                )
             )
             closed_rows = []
         else:
@@ -477,7 +539,9 @@ async def geo_cpv_section(
                 db, division, (page - 1) * PAGE_SIZE, PAGE_SIZE
             )
             closed_rows = (
-                await repo.list_closed_tenders_by_cpv(db, division, CLOSED_LIMIT)
+                await repo.list_closed_tenders_by_cpv(
+                    db, division, CLOSED_LIMIT, archive_months=months
+                )
                 if page == 1
                 else []
             )
@@ -501,6 +565,7 @@ async def geo_cpv_section(
             **ctx,
             **_filter_ctx(pf, allow_region=True),
             "found": found,
+            "archived_more": archived_more,
             "timed_out": timed_out,
             "t": t,
             "tender_t": TENDER[ctx["lang"]],
@@ -642,6 +707,7 @@ async def geo_region_section(
         raise HTTPException(status_code=404)
 
     async with session_factory() as db:
+        months = await viewer_archive_months(db, session)
         stats = await geo_cache.get_region_stats(db)
         entry = stats.get(code)
         if entry is None or entry["total"] < MIN_TENDERS_FOR_PAGE:
@@ -650,9 +716,17 @@ async def geo_region_section(
         found = entry["open"]
         open_rows: Sequence[Any]
         closed_rows: Sequence[Any]
+        archived_more = 0
         if pf.active:
             page, open_rows, found, timed_out = await _portal_listing(
-                db, pf, page, region_code=code
+                db, pf, page, region_code=code, archive_months=months
+            )
+            archived_more = (
+                0
+                if timed_out
+                else await _archived_more(
+                    db, pf, region_code=code, archive_months=months
+                )
             )
             closed_rows = []
         else:
@@ -661,7 +735,9 @@ async def geo_region_section(
                 db, code, (page - 1) * PAGE_SIZE, PAGE_SIZE
             )
             closed_rows = (
-                await repo.list_closed_tenders_by_region(db, code, CLOSED_LIMIT)
+                await repo.list_closed_tenders_by_region(
+                    db, code, CLOSED_LIMIT, archive_months=months
+                )
                 if page == 1
                 else []
             )
@@ -687,6 +763,7 @@ async def geo_region_section(
             # Without open tenders the section is an empty page: we do not index it.
             "noindex": pf.active or entry["open"] == 0,
             "found": found,
+            "archived_more": archived_more,
             "timed_out": timed_out,
             "t": t,
             "tender_t": TENDER[ctx["lang"]],

@@ -25,8 +25,12 @@ _base_items = base._items
 
 PROFILES = [
     SimpleNamespace(id="p-fuel", name="Гориво", is_active=True, enabled_source_keys=[]),
-    SimpleNamespace(id="p-it", name="ИТ набавке", is_active=True, enabled_source_keys=[]),
-    SimpleNamespace(id="p-car", name="Возила и сервис", is_active=True, enabled_source_keys=[]),
+    SimpleNamespace(
+        id="p-it", name="ИТ набавке", is_active=True, enabled_source_keys=[]
+    ),
+    SimpleNamespace(
+        id="p-car", name="Возила и сервис", is_active=True, enabled_source_keys=[]
+    ),
 ]
 _BY_ID = {p.id: p for p in PROFILES}
 

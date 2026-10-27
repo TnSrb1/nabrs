@@ -16,11 +16,14 @@ Mode — env ``AI_STEPWISE``: ``off`` (default, as before) / ``auto`` (Scout dec
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import os
 import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Sequence
+
+from sqlalchemy import text as sql_text
 
 from src.ai.client import (
     AiClient,
@@ -29,8 +32,12 @@ from src.ai.client import (
     AnalysisRequest,
     AnalysisResult,
 )
+from src.ai.coverage import DOC_MARK, build_coverage
+from src.ai.prompts import cap_description
 from src.ai.schemas import REQUIREMENT_KINDS
+from src.ai.usage import _TIER_AI_DEFAULTS
 from src.domain.text_norm import fold
+from src.domain.tiers import effective_tier
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +77,7 @@ JOURNAL_MAX_CHARS = SYNTHESIS_MAX_CHARS - HEAD_MAX_CHARS - 200  # 200 — block 
 SUMMARY_MAX_CHARS = 1_500  # the "summary of findings" the step sees
 SUMMARY_ITEMS_PER_KIND = 4
 
-_DOC_MARK = re.compile(r"(?m)^### (.*)$")
+_DOC_MARK = DOC_MARK  # one marker for limit_files, Scout and coverage (coverage.py)
 _WS = re.compile(r"\s+")
 _QUOTE_EDGE = " \t\r\n\"'«»“”„‘’`.…-–—[]()"
 
@@ -94,6 +101,166 @@ def stepwise_mode(env: Mapping[str, str] | None = None) -> str:
     if value in (MODE_ON, "1", "true", "yes"):
         return MODE_ON
     return MODE_OFF
+
+
+_MODES = (MODE_OFF, MODE_AUTO, MODE_ON)
+MAX_FILES_CAP = 30  # upper bound of tenants.ai_max_files (CHECK 0059)
+
+
+def resolve_mode(
+    tenant_value: str | None,
+    env: Mapping[str, str] | None = None,
+    tier: str | None = None,
+) -> str:
+    """Analysis mode - the SINGLE decision point.
+
+    Order: tenant value (``tenants.ai_stepwise``, not NULL) → plan default
+    (``_TIER_AI_DEFAULTS``, if ``tier`` is passed) → env. Env ``AI_STEPWISE=off`` is
+    an EMERGENCY switch: with it the plan default does not apply, the step-by-step mode
+    exists only for tenants with an explicit setting from the admin panel. Without ``tier`` (tenant NULL)
+    - the old "inherit env".
+    """
+    value = (tenant_value or "").strip().lower()
+    if value in _MODES:
+        return value
+    env_mode = stepwise_mode(env)
+    if tier is None or env_mode == MODE_OFF:
+        return env_mode
+    default = _TIER_AI_DEFAULTS.get(tier)
+    return default[1] if default else env_mode
+
+
+def resolve_max_files(tenant_value: int | None, tier: str | None = None) -> int | None:
+    """File ceiling: the tenant's explicit number, otherwise the plan default (None - no ceiling)."""
+    if tenant_value:
+        return tenant_value
+    default = _TIER_AI_DEFAULTS.get(tier or "")
+    return default[0] if default else None
+
+
+def limit_files(text: str | None, max_files: int | None) -> str | None:
+    """Keeps the first ``max_files`` ``### name`` blocks; the text before the first marker is intact.
+
+    ``None`` means no limit. If there are no more blocks than the limit, the text is returned as is.
+    """
+    if not text or not max_files or max_files < 1:
+        return text
+    marks = list(_DOC_MARK.finditer(text))
+    if len(marks) <= max_files:
+        return text
+    return text[: marks[max_files].start()].rstrip("\n") + "\n"
+
+
+@dataclass(frozen=True)
+class TenantAi:
+    """Tenant AI analysis settings (NULL/None = inherit)."""
+
+    stepwise: str | None = None
+    max_files: int | None = None
+    tier: str | None = None  # effective plan (trial → pro); None - no defaults
+
+    @property
+    def mode(self) -> str:
+        return resolve_mode(self.stepwise, tier=self.tier)
+
+    @property
+    def files(self) -> int | None:
+        """Effective file ceiling: tenant → plan default."""
+        return resolve_max_files(self.max_files, self.tier)
+
+
+_TENANT_AI_SQL = sql_text(
+    "SELECT ai_stepwise, ai_max_files, tier, status FROM tenants WHERE id = CAST(:tid AS uuid)"
+)
+
+
+async def load_tenant_ai(session: Any, tenant_id: Any) -> TenantAi:
+    """Reads its own ``tenants`` row.
+
+    Precondition: the tenant GUC is already set (``set_tenant``/``resolve_tenant_id`` is the first
+    action of the transaction in all three analysis paths, no commits before the call).
+    """
+    row = (await session.execute(_TENANT_AI_SQL, {"tid": str(tenant_id)})).first()
+    if row is None:
+        return TenantAi()
+    return TenantAi(
+        stepwise=row.ai_stepwise,
+        max_files=row.ai_max_files,
+        tier=effective_tier(row.status, row.tier),
+    )
+
+
+def offer_full(cfg: TenantAi, output: Any) -> bool:
+    """Whether to offer "Analyze in full": the tenant mode is not ``off`` and the cache is not step-by-step."""
+    return (
+        cfg.mode != MODE_OFF and isinstance(output, dict) and not output.get("stepwise")
+    )
+
+
+_CACHED_OUTPUT_SQL = sql_text(
+    "SELECT output FROM tender_ai_analyses WHERE id = CAST(:id AS uuid)"
+)
+
+
+async def full_replaces_cache(session: Any, tenant_id: Any, analysis_id: str) -> bool:
+    """True if the cache entry should be offered for replacement by a step-by-step analysis.
+
+    Server-side check of the "Analyze in full" action: a URL/callback alone does not allow a new
+    (paid) generation; it needs a tenant mode ≠ ``off`` AND a non-step-by-step cache.
+    """
+    cfg = await load_tenant_ai(session, tenant_id)
+    row = (await session.execute(_CACHED_OUTPUT_SQL, {"id": str(analysis_id)})).first()
+    out = row.output if row is not None else None
+    if isinstance(out, str):
+        try:
+            out = json.loads(out)
+        except ValueError:
+            out = None
+    return offer_full(cfg, out)
+
+
+async def analyze_for_tenant(
+    session: Any,
+    tenant_id: Any,
+    client: AiClient,
+    request: AnalysisRequest,
+    *,
+    record_spend: RecordSpend,
+    documents: Sequence[Mapping[str, Any]] | None = None,
+    force_full: bool = False,
+) -> AnalysisResult:
+    """:func:`analyze_tender` with tenant settings: mode and file cap.
+
+    ``force_full`` ("Analyze in full") — mode ``on`` regardless of Scout, but
+    only if the tenant's effective mode (with env inheritance) is not ``off``: otherwise
+    the button/callback would start a paid step-by-step analysis for a tenant where it is disabled.
+
+    A single point for the three call sites (web card, bot deep, bot checklist).
+    Settings are read BEFORE the analysis: afterwards ``record_spend`` commits the transaction.
+    """
+    cfg = await load_tenant_ai(session, tenant_id)
+    full_text = request.description
+    if cfg.files:
+        request = dataclasses.replace(
+            request, description=limit_files(request.description, cfg.files)
+        )
+    mode = MODE_ON if force_full and cfg.mode != MODE_OFF else cfg.mode
+    result = await analyze_tender(
+        client,
+        request,
+        record_spend=record_spend,
+        documents=documents,
+        mode=mode,
+    )
+    # Coverage is counted from the text that went to the model: step-by-step - in full, otherwise - after
+    # truncation of the regular prompt (the cabinet and the bot render from output).
+    stepwise_run = (
+        request.level in STEPWISE_LEVELS
+        and scout(request.description, documents, mode=mode).stepwise
+    )
+    sent = request.description if stepwise_run else cap_description(request.description)
+    result.output["coverage"] = build_coverage(documents, cfg.files, full_text, sent)
+    return result
 
 
 @dataclass(frozen=True)

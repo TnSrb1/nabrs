@@ -201,6 +201,7 @@ _WHOAMI_SQL = text(
     "SELECT u.email AS whoami_email, t.display_name AS whoami_tenant_name, "
     "t.access_until AS whoami_access_until, "
     "t.tier AS whoami_tier, t.status AS whoami_status, "
+    "t.archive_addon AS whoami_archive_addon, "
     # The “renewal pending” banner — only for the renewal request (marker
     # extension_request, see domain.access), not for any pending one (a plan is pending too).
     "EXISTS(SELECT 1 FROM trial_requests r WHERE r.tenant_id = t.id "
@@ -253,6 +254,7 @@ async def resolve_cabinet_whoami(
                         row.whoami_tier,
                         row.whoami_access_until,
                         datetime.now(timezone.utc),
+                        archive_addon=bool(getattr(row, "whoami_archive_addon", False)),
                     )
         except (
             Exception

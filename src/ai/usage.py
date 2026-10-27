@@ -113,6 +113,19 @@ _TIER_LIMITS: dict[str, dict[str, int | None]] = {
     },
 }
 
+# AI analysis defaults for documentation by plan (owner decision 21.10.2026):
+# (files in the analysis, step-by-step mode). None/"off" = no deep/checklist on the plan.
+# Order of decision - ``src.ai.stepwise.resolve_mode``/``resolve_max_files``: the tenant's setting
+# (not NULL) → this table → env ``AI_STEPWISE=off`` as the emergency switch.
+# The axis is separate from ``_TIER_LIMITS`` (counters) and ``catalog.py`` (prices).
+_TIER_AI_DEFAULTS: dict[str, tuple[int | None, str]] = {
+    "lite": (None, "off"),
+    "starter": (5, "off"),
+    "pro": (12, "auto"),
+    "business": (30, "auto"),
+    "enterprise": (30, "on"),
+}
+
 _SOFT_LIMIT_FRACTION = 0.8
 
 # ‼️ DEMO of the auto analysis on the trial (owner decision of 15.08.2026). The trial gives the rights of Pro
@@ -174,6 +187,21 @@ _REFRESH_STALE_ANALYSIS_SQL = text("""
       AND a.profile_id IS NOT DISTINCT FROM CAST(:profile_id AS uuid)
       AND t.last_changed_at IS NOT NULL
       AND a.created_at < t.last_changed_at
+    RETURNING a.id
+    """)
+
+# "Analyze in full" (owner decision 21.10): an explicit replacement of a NON-step-by-step analysis with a step-by-step one
+# in place (there is one UNIQUE row). The same UPDATE as for a stale one, but without the condition on
+# last_changed_at; it does not touch a row that has already been replaced by a step-by-step one (race).
+_REFRESH_FULL_ANALYSIS_SQL = text("""
+    UPDATE tender_ai_analyses a
+    SET model = :model, output = CAST(:output AS jsonb),
+        tokens_input = :ti, tokens_output = :to, tokens_cached = :tc,
+        cost_usd = :cost, created_at = now()
+    WHERE a.tender_id = :tender_id
+      AND a.level = :level
+      AND a.profile_id IS NOT DISTINCT FROM CAST(:profile_id AS uuid)
+      AND (a.output -> 'stepwise') IS NULL
     RETURNING a.id
     """)
 
@@ -560,12 +588,16 @@ async def finalize_with_insert(
     tenant_id: str | None,
     level: str,
     result: Any,
+    replace_unstepwise: bool = False,
 ) -> str | None:
     """INSERT tender_ai_analyses + UPSERT ai_usage. Returns the UUID of the analysis record.
 
-    On a race on UNIQUE(tender_id, profile_id, level) — rollback + a repeated
-    cache_lookup; returns the found UUID (the work is not lost).
-    Returns ``None`` on an unresolvable conflict (an edge case).
+    ``replace_unstepwise`` — "Analyze in full": on a UNIQUE conflict a row without
+    ``output.stepwise`` is replaced in place (instead of returning the cache).
+
+    On a race on UNIQUE(tender_id, profile_id, level) — rollback + repeated
+    cache_lookup; returns the UUID found (the work is not lost).
+    Returns ``None`` on an unresolvable conflict (edge case).
     """
     params = {
         "tender_id": tender_id,
@@ -589,6 +621,10 @@ async def finalize_with_insert(
         # A conflict = either a race (a fresh row already exists), or a STALE row
         # after a tender change: we update it in place and count the spend.
         refreshed = (await session.execute(_REFRESH_STALE_ANALYSIS_SQL, params)).first()
+        if refreshed is None and replace_unstepwise:
+            refreshed = (
+                await session.execute(_REFRESH_FULL_ANALYSIS_SQL, params)
+            ).first()
         if refreshed is None:
             existing = await cache_lookup(session, tender_id, profile_id, level)
             if existing is None:

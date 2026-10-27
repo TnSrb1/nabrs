@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from src.api import deps
 from src.api.cabinet import routes_tender_ai
 from src.api.cabinet import workflow_service as svc
+from src.api.cabinet.i18n import cabinet_context_for_lang
 from src.api.cabinet.tender_ai_service import TenderAnalyses
 from src.api.main import app
 from src.api.templating import templates
@@ -48,9 +49,9 @@ def _row(**kw) -> svc.MyTenderRow:
     return svc.MyTenderRow(**base)
 
 
-def _render(row: svc.MyTenderRow, *, in_folder: bool = False) -> str:
+def _render(row: svc.MyTenderRow, *, in_folder: bool = False, **ctx) -> str:
     return templates.get_template("_my_tender_row.html").render(
-        row=row, in_folder=in_folder
+        row=row, in_folder=in_folder, **ctx
     )
 
 
@@ -70,21 +71,53 @@ def test_row_with_profile_renders_internal_toggle():
     assert 'class="fn-row__title"' in html, "the row’s class must not be lost"
 
 
-def test_row_without_profile_keeps_external_link_no_toggle():
+def test_row_without_profile_links_to_public_card_same_tab():
+    """Without a profile the row leads to OUR public card, in the same tab
+    (#881). The cabinet /app/tenders/{id} without profile_id gives 404 - we do not build it.
+    """
     html = _render(_row(profile_id=None))
 
+    assert f'href="/tender/{_TENDER}"' in html
     assert "data-card-title" not in html, "there must be NO toggle without profile_id"
     assert "Показать перевод" not in html
+    assert f'href="/app/tenders/{_TENDER}' not in html
+
+
+def test_row_without_profile_keeps_portal_link_as_secondary_original():
+    """The external portal stays a secondary link in a new tab.
+
+    The label is "On the portal ↗" (key ct_open_portal), NOT ct_show_original:
+    that key is the language-switch button of the title in _card_title.html.
+    """
+    html = _render(_row(profile_id=None))
+
     assert f'href="{_SOURCE_URL}"' in html
+    assert ">На площадке ↗</a>" in html
+    assert 'title="Открыть тендер на площадке-источнике"' in html
     assert 'target="_blank"' in html
     assert 'rel="noopener"' in html
+    assert "Оригинал (sr)" not in html
 
 
-def test_row_without_profile_and_without_url_falls_back_to_plain_text():
-    """Neither a profile nor a link to the source — the heading stays as text (as it was)."""
+def test_portal_link_label_in_serbian_is_portal_not_original():
+    """sr interface: the link to the portal is labelled "Na portalu ↗" (literal from the sr catalog)."""
+    html = _render(_row(profile_id=None), **cabinet_context_for_lang("sr"))
+
+    assert f'href="{_SOURCE_URL}"' in html
+    assert ">Na portalu ↗</a>" in html
+    assert 'title="Otvori tender na portalu izvora"' in html
+    assert "Original (sr)" not in html
+
+
+def test_row_without_profile_and_without_url_has_public_link_only():
+    """There is neither a profile nor a portal link - the title still leads to /tender/<id>."""
     html = _render(_row(profile_id=None, tender_url=None))
-    assert "data-card-title" not in html
-    assert '<span class="fn-row__title">Набавка рачунара</span>' in html
+
+    assert (
+        f'<a href="/tender/{_TENDER}" class="fn-row__title">Набавка рачунара</a>'
+        in html
+    )
+    assert "Оригинал (sr)" not in html
 
 
 # --------------------------------------------------------------------------- #
@@ -174,11 +207,7 @@ def test_internal_link_actually_resolves(monkeypatch):
     )
 
 
-def test_external_link_from_row_without_profile_is_the_source_url():
-    """A row without a profile gives an HONEST external link — it does not build the
-    internal one, which would be a guaranteed 404 without profile_id.
-    """
+def test_public_link_from_row_without_profile_resolves_to_public_card(monkeypatch):
+    """A row without a profile builds a link to the public card; by it - 200 without sign-in."""
     html = _render(_row(profile_id=None))
-    m = re.search(r'href="([^"]+)"', html)
-    assert m
-    assert m.group(1) == _SOURCE_URL
+    assert f'href="/tender/{_TENDER}"' in html

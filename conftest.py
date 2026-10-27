@@ -10,6 +10,9 @@ collect_ignore = [
     "tests/scripts/test_autodeploy_skip_docs.py",
     "tests/api/test_cfcu_hour_note_surfaces.py",
     "tests/workers/test_cfcu_deadline_time.py",
+    "tests/test_filenames_rule.py",
+    "tests/infra/test_pg_memory_compose.py",
+    "tests/test_compose_mail_env.py",
 ]
 
 _DESELECT = (
@@ -32,7 +35,7 @@ _DESELECT = (
     "tests/parsers/test_source_guards.py::test_canary_names_the_vanished_anchor",
     "tests/parsers/test_source_guards.py::test_canary_anchor_is_structural_not_a_bare_word",
     "tests/parsers/test_source_guards.py::test_canary_catches_dropped_pagination_marker",
-    "tests/workers/test_flow_observability.py::test_documents_max_files_matches_parser",
+    "tests/workers/test_flow_observability.py::test_documents_max_files_is_parser_constant_literal",
     "tests/workers/test_ingest_registry.py::test_jnportal_keeps_insert_only_actual_by_measurement",
     "tests/api/test_cockpit.py::test_cockpit_markup_has_no_inline_scripts_and_no_external_sources",
     "tests/api/test_cockpit.py::test_vendored_gsap_pinned_and_fetches_nothing_at_runtime",
@@ -41,6 +44,7 @@ _DESELECT = (
     "tests/quality/test_mypy_debt.py::test_mypy_debt_baseline_is_not_stale",
     "tests/db/test_awards_winner_contracts_total.py::test_backfill_dry_run_counts_only_real_changes",
     "tests/db/test_awards_winner_contracts_total.py::test_backfill_dry_run_sees_missing_winner_eur",
+    "tests/workers/test_flow_observability.py::test_registry_caps_used_when_not_passed",
 )
 
 

@@ -46,6 +46,7 @@ def resolve_nav_access(
     tier: str | None,
     access_until: datetime | None,
     now: datetime,
+    archive_addon: bool = False,
 ) -> NavAccess:
     # Lazy imports: the cabinet services pull in the bot / analytics, while this module
     # imports deps (the header resolution on every page).
@@ -71,8 +72,16 @@ def resolve_nav_access(
         state=state,
         plan_key=plan_key,
         days=days,
-        narucilac_label=_label(narucilac_gate(status, tier, access_until, now), "pro"),
+        narucilac_label=_label(
+            narucilac_gate(
+                status, tier, access_until, now, archive_addon=archive_addon
+            ),
+            "pro",
+        ),
         analitika_label=_label(
-            analytics_gate(status, tier, access_until, now), "business"
+            analytics_gate(
+                status, tier, access_until, now, archive_addon=archive_addon
+            ),
+            "business",
         ),
     )

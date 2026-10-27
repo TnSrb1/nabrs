@@ -25,7 +25,13 @@ from typing import Any
 from sqlalchemy import text
 
 from src.ai import AiClient, AiRetryableError, AnalysisRequest
-from src.ai.stepwise import analyze_tender, step_recorder
+from src.ai.stepwise import (
+    analyze_for_tenant,
+    full_replaces_cache,
+    load_tenant_ai,
+    offer_full,
+    step_recorder,
+)
 from src.ai.profile_context import format_profile_context
 from src.ai.track_record import build_track_record_context
 from src.ai.usage import (
@@ -36,7 +42,7 @@ from src.ai.usage import (
     record_error_spend,
 )
 from src.bots.i18n import bot_t
-from src.bots.requirements_render import render_requirements
+from src.bots.requirements_render import render_coverage, render_requirements
 from src.bots.status_service import resolve_tenant_id
 from src.domain.access import is_frozen
 from src.domain.tiers import effective_tier
@@ -86,6 +92,8 @@ class ChecklistResult:
     status: str  # 'success' | 'no_account' | 'gate_pro' | 'limit_exhausted'
     # | 'model_busy' | 'model_error' | 'no_tender' | 'no_profile' | 'frozen'
     html: str = ""  # a ready HTML on success
+    # The cache was not built step by step and the tenant is in auto|on mode → "Analyze in full".
+    offer_full: bool = False
 
 
 _DEFAULT_AI_CLIENT: AiClient | None = None
@@ -106,6 +114,7 @@ async def run_compliance_checklist(
     ai_client: AiClient | None = None,
     tier_limits: dict[str, dict[str, int | None]] | None = None,
     locale: str | None = None,
+    force_full: bool = False,
 ) -> ChecklistResult:
     """On-demand checklist for a tender for a specific profile.
 
@@ -157,7 +166,9 @@ async def run_compliance_checklist(
 
     # d. Cache (profile_id is required — the checklist depends on the profile).
     cached_id = await cache_lookup(session, tender_id, profile_id, "checklist")
-    if cached_id is not None:
+    if cached_id is not None and not (
+        force_full and await full_replaces_cache(session, tenant_id, cached_id)
+    ):
         tender_row = (
             await session.execute(
                 _LOAD_TENDER_SQL, {"tender_id": tender_id, "tenant_id": tenant_id}
@@ -174,7 +185,11 @@ async def run_compliance_checklist(
                 chat_id,
             )
             return ChecklistResult(
-                status="success", html=_render_checklist(title, cached_output, locale)
+                status="success",
+                html=_render_checklist(title, cached_output, locale),
+                offer_full=offer_full(
+                    await load_tenant_ai(session, tenant_id), cached_output
+                ),
             )
 
     # e. The §14.5 limit.
@@ -227,11 +242,14 @@ async def run_compliance_checklist(
         extra_context=profile_context,
     )
     try:
-        result = await analyze_tender(
+        result = await analyze_for_tenant(
+            session,
+            tenant_id,
             client,
             request,
             record_spend=step_recorder(session, tenant_id=tenant_id, level="checklist"),
             documents=getattr(tender_row, "documents", None),
+            force_full=force_full,
         )
     except AiRetryableError:
         logger.warning("chk: model busy tender=%s profile=%s", tender_id, profile_id)
@@ -253,6 +271,7 @@ async def run_compliance_checklist(
         tenant_id=tenant_id,
         level="checklist",
         result=result,
+        replace_unstepwise=force_full,
     )
     if analysis_id is None:
         logger.error("chk: finalize returned None — we display without saving")
@@ -360,6 +379,9 @@ def _render_checklist(title: str, output: dict, locale: str | None = None) -> st
     req_block = render_requirements(output, locale)
     if req_block:
         parts.append(req_block)
+    cov_block = render_coverage(output, locale)
+    if cov_block:
+        parts.append(cov_block)
 
     if summary_text:
         parts.append(f"💡 {html.escape(str(summary_text))}")

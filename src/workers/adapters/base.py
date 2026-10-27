@@ -54,6 +54,7 @@ from src.dedup.also_on import also_on_text
 from src.i18n_common import common_t
 from src.i18n_email import digest_count_phrase, email_t
 from src.workers.matching import MatchReason, is_english_tender, match_reason
+from src.workers.why_matched import why_matched_value
 from src.parsers.capabilities import deadline_has_time
 
 
@@ -492,11 +493,6 @@ def digest_facts(job: DeliveryJob, locale: str | None = None) -> str | None:
     return " · ".join(facts) if facts else None
 
 
-# Limits of the “Why this tender is for you” row: beyond them — “+N”, the card does not bloat.
-WHY_MAX_WORDS = 3
-WHY_MAX_CPV = 2
-
-
 def match_reason_of(job: DeliveryJob) -> MatchReason:
     """The match reason by the job’s fields (the template words + the tender’s CPV).
 
@@ -515,30 +511,18 @@ def match_reason_of(job: DeliveryJob) -> MatchReason:
     )
 
 
-def _capped(items: list[str], limit: int) -> str:
-    """“a, b, c +N”: the first ``limit`` values and the counter of the remainder."""
-    rest = len(items) - limit
-    shown = ", ".join(items[:limit])
-    return f"{shown} +{rest}" if rest > 0 else shown
-
-
 def why_matched_pair(
     reason: MatchReason, t: Callable[..., str], locale: str | None
 ) -> tuple[str, str] | None:
-    """A pair (“Matched”, “gips · CPV 45421000”) or ``None`` if there is no reason.
+    """A pair ("Matched", "gips · CPV 45421000") or ``None`` if there is no reason.
 
-    ``None`` — when there are neither words nor CPV (match_all or only the region): the line
-    is not shown. The label is chrome by the recipient’s language; the words are the originals from the template,
-    the codes are from the tender, both are not translated. Escaping is on the channel’s side.
+    The right side - :func:`src.workers.why_matched.why_matched_value` (the same one the
+    web feed reads). The label - chrome in the recipient's language; escaping - on the channel side.
     """
-    parts: list[str] = []
-    if reason.matched_keywords:
-        parts.append(_capped(reason.matched_keywords, WHY_MAX_WORDS))
-    if reason.matched_tender_cpv:
-        parts.append("CPV " + _capped(reason.matched_tender_cpv, WHY_MAX_CPV))
-    if not parts:
+    value = why_matched_value(reason)
+    if value is None:
         return None
-    return t(locale, "why_matched"), " · ".join(parts)
+    return t(locale, "why_matched"), value
 
 
 def job_counter_line(job: DeliveryJob, t: Callable[..., str]) -> str:

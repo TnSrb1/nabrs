@@ -107,9 +107,9 @@
   <!-- AI module -->
   <rect x="990" y="330" width="240" height="80" rx="6" fill="#fff5f7" stroke="#b83280" stroke-width="2"/>
   <text x="1110" y="352" class="box-title" text-anchor="middle">AI module (Claude API)</text>
-  <text x="1110" y="370" class="box-sub" text-anchor="middle">Haiku 4.5 — classification</text>
-  <text x="1110" y="385" class="box-sub" text-anchor="middle">Sonnet 4.6 — terms-of-reference analysis</text>
-  <text x="1110" y="400" class="box-sub" text-anchor="middle">Opus 4.7 — deep analysis</text>
+  <text x="1110" y="370" class="box-sub" text-anchor="middle">Haiku 4.5: classification</text>
+  <text x="1110" y="385" class="box-sub" text-anchor="middle">Sonnet 4.6: terms-of-reference analysis</text>
+  <text x="1110" y="400" class="box-sub" text-anchor="middle">Opus 4.7: deep analysis</text>
 
   <!-- API gateway / FastAPI -->
   <rect x="50" y="430" width="320" height="70" rx="6" fill="#edf2f7" stroke="#2d3748" stroke-width="2"/>

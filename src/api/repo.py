@@ -9,6 +9,7 @@ The isolation in the application is ensured by TWO mechanisms: ``set_tenant`` (M
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date, datetime
 from typing import Sequence
 
@@ -23,6 +24,7 @@ from src.db.models import (
 )
 from src.db.session import set_current_tenant
 from src.dedup.also_on import also_on_count_sql
+from src.domain.archive import sql_is_archived, sql_not_archived
 from src.domain.indexing import SITEMAP_SQL
 from src.domain.live_tender import regular_tender_predicate
 from src.domain.sources import HOME_COUNTRY
@@ -42,6 +44,30 @@ async def get_tender(session, tender_id: str) -> TenderNormalized | None:
         select(TenderNormalized).where(TenderNormalized.id == tender_id)
     )
     return result.scalar_one_or_none()
+
+
+async def tender_ids_by_source_uid(session, f) -> list[str]:
+    """Ids of tenders with the number ``f.number`` VISIBLE in the portal list (0, 1 or one per source).
+
+    Visibility - the same ``_portal_where`` as the list (country, region, source,
+    customer, amount, dates), minus the text search: the number is matched by ``source_uid``,
+    not by words. The "current" filter (``actual``) is removed on purpose (owner decision
+    22.10): an expired tender is opened on the card by its exact number, otherwise
+    "Found 0". Not tenant-scoped (like the card).
+    ``ORDER BY`` - so that the list is deterministic.
+    """
+    filters = dataclasses.replace(
+        f, q="", q_tokens=(), q_tokens_plain=(), number="", actual=False
+    )
+    where, params = _portal_where(filters, cpv_division=None, region_code=None)
+    result = await session.execute(
+        text(
+            f"SELECT id FROM tenders_normalized "
+            f"WHERE {where} AND source_uid = CAST(:uid AS text) ORDER BY id"
+        ),
+        {**params, "uid": f.number},
+    )
+    return [str(row.id) for row in result]
 
 
 #: How many award decisions we show on the card (by lot; usually 1–2).
@@ -329,15 +355,19 @@ async def list_open_tenders_by_cpv(
 
 
 async def list_closed_tenders_by_cpv(
-    session, division: str, limit: int
+    session, division: str, limit: int, archive_months: int | None = None
 ) -> Sequence[Row]:
-    """The latest closed tenders of the section (freshest deadline first)."""
+    """The latest closed tenders of the section (the freshest deadline first).
+
+    ``archive_months`` - the viewer's archive window (src/domain/archive.py): older ones are not taken.
+    """
     result = await session.execute(
         text(f"""
             SELECT {_GEO_ROW_FIELDS}
             FROM tenders_normalized
             WHERE deadline_at <= now()
               AND {_HOME_ONLY}
+              AND {sql_not_archived(archive_months)}
               AND EXISTS (
                 SELECT 1 FROM jsonb_array_elements(classifications) e
                 WHERE e->>'scheme' = 'CPV' AND left(e->>'code', {len(division)}) = :division
@@ -368,14 +398,15 @@ async def list_open_tenders_by_region(
 
 
 async def list_closed_tenders_by_region(
-    session, code: str, limit: int
+    session, code: str, limit: int, archive_months: int | None = None
 ) -> Sequence[Row]:
-    """The latest closed tenders of the region (freshest deadline first)."""
+    """The latest closed tenders of the region (the freshest deadline first); the window is the same as for CPV."""
     result = await session.execute(
         text(f"""
             SELECT {_GEO_ROW_FIELDS}
             FROM tenders_normalized
-            WHERE deadline_at <= now() AND {_HOME_ONLY} AND regions @> ARRAY[:code]
+            WHERE deadline_at <= now() AND {_HOME_ONLY}
+              AND {sql_not_archived(archive_months)} AND regions @> ARRAY[:code]
             ORDER BY deadline_at DESC
             LIMIT :limit
             """),
@@ -435,16 +466,29 @@ def filter_clauses(f, *, alias: str = "") -> tuple[list[str], dict]:
     fold = _customer_fold_sql(f"{a}customer_name") if a else _CUSTOMER_FOLD_SQL
     out: list[str] = []
     out_params: dict = {}
+    text_clauses: list[str] = []
     for i, token in enumerate(f.q_tokens):
         # The customer is folded in SQL without the iekavian form → for it a token without the step 5.
         plain = f.q_tokens_plain[i] if i < len(f.q_tokens_plain) else token
-        out.append(
+        text_clauses.append(
             f"(strpos(coalesce({a}title_normalized, ''), CAST(:q{i} AS text)) > 0 "
             f"OR strpos(coalesce({a}description_normalized, ''), CAST(:q{i} AS text)) > 0 "
             f"OR strpos({fold}, CAST(:qp{i} AS text)) > 0)"
         )
         out_params[f"q{i}"] = token
         out_params[f"qp{i}"] = plain
+    if f.number:
+        # Tender number: an exact match on ``source_uid`` OR the previous text
+        # search (the same AND over tokens). There is no index on ``source_uid`` alone —
+        # the leading column of the unique ``(source_key, source_uid)`` is different; the measurement
+        # on production is in docs/reports/TESTING_search-by-number.md.
+        number_clause = f"{a}source_uid = CAST(:number AS text)"
+        if text_clauses:
+            number_clause += " OR (" + " AND ".join(text_clauses) + ")"
+        out.append(f"({number_clause})")
+        out_params["number"] = f.number
+    else:
+        out.extend(text_clauses)
     if f.customer_folded:
         out.append(
             f"(strpos({fold}, CAST(:customer AS text)) > 0 "
@@ -481,12 +525,23 @@ def _portal_where(
     *,
     cpv_division: str | None,
     region_code: str | None,
+    archive_months: int | None = None,
+    only_archived: bool = False,
 ) -> tuple[str, dict]:
-    """WHERE + bind parameters for the portal filters (``f`` — ``PortalFilters``)."""
+    """WHERE + bind parameters for the portal filters (``f`` - ``PortalFilters``).
+
+    ``archive_months`` - the viewer's archive window (``None`` - the whole archive). Without "current",
+    tenders older than the window are not shown. ``only_archived`` - the opposite, ONLY what the
+    window hides (for the row "N more in the archive"); without a window it finds nothing.
+    """
     clauses = [_HOME_ONLY]
     params: dict = dict(_HOME_PARAMS)
     if f.actual:
         clauses.append("deadline_at > now()")
+    elif only_archived:
+        clauses.append(sql_is_archived(archive_months))
+    else:
+        clauses.append(sql_not_archived(archive_months))
     if cpv_division is not None:
         clauses.append(
             "EXISTS (SELECT 1 FROM jsonb_array_elements(classifications) e "
@@ -512,9 +567,15 @@ async def search_portal_tenders(
     limit: int,
     cpv_division: str | None = None,
     region_code: str | None = None,
+    archive_months: int | None = None,
 ) -> Sequence[Row]:
     """The portal’s tender page by the filters ``f`` (``PortalFilters``)."""
-    where, params = _portal_where(f, cpv_division=cpv_division, region_code=region_code)
+    where, params = _portal_where(
+        f,
+        cpv_division=cpv_division,
+        region_code=region_code,
+        archive_months=archive_months,
+    )
     key = "deadline_all" if f.sort == "deadline" and not f.actual else f.sort
     order_by = _PORTAL_ORDER_BY.get(key, _PORTAL_ORDER_BY["deadline"])
     result = await session.execute(
@@ -536,9 +597,23 @@ async def count_portal_tenders(
     *,
     cpv_division: str | None = None,
     region_code: str | None = None,
+    archive_months: int | None = None,
+    only_archived: bool = False,
 ) -> int:
-    """How many tenders are found by the filters ``f`` (“N found”)."""
-    where, params = _portal_where(f, cpv_division=cpv_division, region_code=region_code)
+    """How many tenders were found by the filters ``f`` ("Found N").
+
+    ``only_archived=True`` - how many of them are hidden by the archive window (the row "N more in the
+    archive"): only the number, tender data is not returned.
+    """
+    if only_archived and (archive_months is None or f.actual):
+        return 0
+    where, params = _portal_where(
+        f,
+        cpv_division=cpv_division,
+        region_code=region_code,
+        archive_months=archive_months,
+        only_archived=only_archived,
+    )
     result = await session.execute(
         text(f"SELECT count(*) FROM tenders_normalized WHERE {where}"), params
     )

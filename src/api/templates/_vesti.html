@@ -32,7 +32,7 @@
       {% else %}{{ t.mkt_top_title }}:
       <ol class="vesti__top">
         {% for i in top.rows %}
-        <li><a href="{{ i.href }}" class="vesti__link">{{ i.title }}</a> <span class="vesti__meta">€{{ i.amount }}{% if i.customer %} · {{ i.customer }}{% endif %}</span></li>
+        <li><a href="{{ i.href }}?lang={{ lang }}" class="vesti__link">{{ i.title }}</a> <span class="vesti__meta">€{{ i.amount }}{% if i.customer %} · {{ i.customer }}{% endif %}</span></li>
         {% endfor %}
       </ol>
       {% endif %}
@@ -41,7 +41,7 @@
     <li data-mkt="awards">
       <span class="vesti__date">{{ aw.date }}</span>
       {% if aw.empty %}{{ t.mkt_awards_title }}: {{ t.mkt_nodata.format(date=aw.date) }}
-      {% else %}{{ t.mkt_awards.format(n=aw.count) }}{% if aw.total %}{{ t.mkt_awards_total.format(sum=aw.total) }}{% endif %}{% if aw.top %}; <a href="{{ aw.top.href }}" class="vesti__link">{{ t.mkt_awards_top.format(customer=aw.top.customer or "—", amount=aw.top.amount) }}</a>{% endif %}{% endif %}
+      {% else %}{{ t.mkt_awards.format(n=aw.count) }}{% if aw.total %}{{ t.mkt_awards_total.format(sum=aw.total) }}{% endif %}{% if aw.top %}; <a href="{{ aw.top.href }}?lang={{ lang }}" class="vesti__link">{{ t.mkt_awards_top.format(customer=aw.top.customer or "—", amount=aw.top.amount) }}</a>{% endif %}{% endif %}
     </li>
     {% set me = market.personal %}
     <li data-mkt="personal">

@@ -61,7 +61,7 @@ async def test_long_bid_verdict_is_split_under_telegram_limit():
 
     session = AsyncMock()
     profile = SimpleNamespace(id=_PROFILE_ID)
-    result_obj = SimpleNamespace(status="success", html=html)
+    result_obj = SimpleNamespace(status="success", html=html, offer_full=False)
     gate_ok = GateDecision(status="ok", tenant_id="t1", tier="pro")
 
     with (
@@ -120,7 +120,7 @@ async def test_checklist_and_draft_footer_link_carries_profile_id(
     html = _render_bid_verdict("Тендер", _long_output(), "ru")
     session = AsyncMock()
     profile = SimpleNamespace(id=_PROFILE_ID)
-    result_obj = SimpleNamespace(status="success", html=html)
+    result_obj = SimpleNamespace(status="success", html=html, offer_full=False)
     gate_ok = GateDecision(status="ok", tenant_id="t1", tier="pro")
 
     with (
@@ -153,7 +153,7 @@ async def test_send_failure_in_middle_chunk_does_not_drop_tail():
     html = _render_bid_verdict("Тендер", _long_output(), "ru")
     session = AsyncMock()
     profile = SimpleNamespace(id=_PROFILE_ID)
-    result_obj = SimpleNamespace(status="success", html=html)
+    result_obj = SimpleNamespace(status="success", html=html, offer_full=False)
     gate_ok = GateDecision(status="ok", tenant_id="t1", tier="pro")
 
     attempts: list[str] = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, Mapping
 import json
 import re
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
+from src.ai.coverage import coverage_line
 from src.api.pager import pager_pages, pager_tokens
 from src.api.public import news
 from src.api.public.i18n import (
@@ -260,6 +262,14 @@ templates.env.globals["common_t"] = common_t
 # The daily delivery limit (Telegram / email) for the texts: “{cap}”, not a literal.
 templates.env.globals["delivery_daily_cap"] = daily_cap
 templates.env.filters["localtime"] = to_local
+
+
+def _ai_coverage_line(cov: Any, t: Mapping[str, str]) -> str | None:
+    """The line "Read K of M files…" from ``output.coverage`` (catalog ``art_cov_*``)."""
+    return coverage_line(cov, lambda key: t["art_cov_" + key])
+
+
+templates.env.globals["ai_coverage_line"] = _ai_coverage_line
 # The “Contact us” form (the partial _contact_form.html): the catalog of strings by the language of the
 # page and the contact address — ONE constant (src/plans/catalog.py), not a literal.
 templates.env.globals["contact_ui"] = lambda lang: CONTACT[lang]

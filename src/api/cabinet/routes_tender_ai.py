@@ -21,8 +21,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from src.ai import translation
+from src.ai.stepwise import STEPWISE_LEVELS, load_tenant_ai, offer_full
 from src.ai.usage import limit_decision, record_usage
 from src.api import deps, repo
+from src.api.archive_access import archive_locked
 from src.api.cabinet import ai_limits_service
 from src.api.cabinet import customer_analytics_service as cust
 from src.api.cabinet import competition_service
@@ -127,6 +129,8 @@ def _slot(
     polls: int = 0,
     status_code: int = 200,
     flash: dict | None = None,
+    full: bool = False,
+    full_offer: dict | None = None,
 ) -> HTMLResponse:
     """Render of the swap container ``_ai_slot.html`` (one id for all states).
 
@@ -143,6 +147,8 @@ def _slot(
             "output": output,
             "polls": polls,
             "flash": flash,
+            "full": full,
+            "full_offer": full_offer,
         },
         status_code=status_code,
     )
@@ -261,6 +267,10 @@ async def tender_detail(
             tender_id=tender_id,
             profile_id=profile_id,
         )
+        # Archive by plan (owner 22.10): a tender outside the tenant's window and not theirs (not saved and
+        # not delivered) → the public card, which itself gives the teaser.
+        if data is not None and await archive_locked(db, session, tender_id):
+            return RedirectResponse(url=f"/tender/{tender_id}", status_code=303)
         # Naručilac analytics (web-ai-3/4) — pure SQL, the same db session (tender
         # already confirmed — get_tender_analyses ≠ None). Synchronous: the SQL is fast.
         # All three sections (customer / competitors / re-procurements) in one pass
@@ -307,6 +317,19 @@ async def tender_detail(
         ai_limits = (
             None if data is None else await ai_limits_service.get_ai_limits(db, tid=tid)
         )
+        # "Analyze in full": the deep/checklist cache was not built step by step, and the tenant is in
+        # auto|on mode (tenant setting, see stepwise.resolve_mode).
+        full_offer: dict[str, bool] = {}
+        slow_levels: dict[str, bool] = {}
+        if data is not None:
+            tenant_ai = await load_tenant_ai(db, tid)
+            # Step-by-step mode (auto|on) on long documentation takes minutes, not seconds.
+            slow = tenant_ai.mode != "off"
+            slow_levels = {"deep": slow, "checklist": slow}
+            full_offer = {
+                "deep": offer_full(tenant_ai, data.deep_analysis),
+                "checklist": offer_full(tenant_ai, data.checklist),
+            }
     if data is None:
         return _not_found(request)
 
@@ -331,6 +354,8 @@ async def tender_detail(
             "wf_folders": wf_folders,
             "auto_analysis": auto_analysis,
             "ai_limits": ai_limits,
+            "full_offer": full_offer,
+            "slow_levels": slow_levels,
             "original_lang": _ORIGINAL_LANG,
             **_interface_ctx(request),
         },
@@ -392,7 +417,7 @@ async def tender_description(
             tender_id=tender_id,
             profile_id=profile_id,
         )
-        if data is None:
+        if data is None or await archive_locked(db, session, tender_id):
             return _not_found(request)
         # The paid gate BEFORE the model: freeze / plan / limit. If not passed → we show
         # the original with the same “translation unavailable” branch; the model is not called.
@@ -506,7 +531,8 @@ async def card_title(
             tender_id=tender_id,
             profile_id=profile_id,
         )
-        if data is None:
+        # Archive by plan: the title and its translation (a paid call) - the same as for the description.
+        if data is None or await archive_locked(db, session, tender_id):
             return _not_found(request)
         # The paid gate BEFORE the model: freeze / plan / limit. If not passed → the original with
         # the same quiet note as for a model refusal.
@@ -618,7 +644,7 @@ async def analytics_csv(
         data = await svc.get_tender_analyses(
             db, tid=tid, tender_id=tender_id, profile_id=profile_id
         )
-        if data is None:
+        if data is None or await archive_locked(db, session, tender_id):
             return _not_found(request)
         if kind == "customer":
             export = await cust.get_customer_export(
@@ -657,6 +683,7 @@ async def generate(
     level: str,
     background_tasks: BackgroundTasks,
     profile_id: str | None = None,
+    full: int = 0,
     session=Depends(deps.get_optional_session),
     session_factory: Callable = Depends(deps.get_session_factory),
 ):
@@ -664,6 +691,7 @@ async def generate(
         return _hx_login()
     if level not in gen.GENERATABLE_LEVELS or not profile_id:
         return _not_found(request)
+    full_run = bool(full) and level in STEPWISE_LEVELS
     # POST: 301 won’t do (the browser would repeat the form as a GET) — the canonical is taken here.
     canon = canonical_tender_id(tender_id)
     if canon is None:
@@ -673,8 +701,17 @@ async def generate(
 
     # Synchronous — only the cheap things (gate / cache / limit / existence), WITHOUT a model call.
     async with session_factory() as db:
+        # Archive by plan: outside the window and not "own" - the analysis is not started (POST can
+        # be sent by hand, the card is hidden behind the teaser).
+        if await archive_locked(db, session, tender_id):
+            return _not_found(request)
         status = await gen.precheck_generation(
-            db, tid=tid, tender_id=tender_id, profile_id=profile_id, level=level
+            db,
+            tid=tid,
+            tender_id=tender_id,
+            profile_id=profile_id,
+            level=level,
+            force_full=full_run,
         )
 
     # Already there — show the saved artifact at once (no write-off, no background task).
@@ -695,6 +732,7 @@ async def generate(
             mode="pending",
             polls=1,
             status_code=202,
+            full=full_run,
         )
     # The terminal branches — at once the corresponding partial. The refusal BY THE LIMIT additionally
     # flashes a banner with an upsell (owner’s requirement of 15.08.2026): previously the client
@@ -717,7 +755,7 @@ async def generate(
 
     # OK — we put a background task with ITS OWN session and return “generating…”.
     background_tasks.add_task(
-        _run_generation, session_factory, tid, tender_id, profile_id, level
+        _run_generation, session_factory, tid, tender_id, profile_id, level, full_run
     )
     return _slot(
         request,
@@ -727,6 +765,7 @@ async def generate(
         mode="pending",
         polls=1,
         status_code=202,
+        full=full_run,
     )
 
 
@@ -736,11 +775,17 @@ async def _run_generation(
     tender_id: str,
     profile_id: str,
     level: str,
+    full: bool = False,
 ) -> None:
     """The background task: ITS OWN session (the route’s session is closed), ``set_tenant`` inside."""
     async with session_factory() as db:
         await gen.generate_artifact(
-            db, tid=tid, tender_id=tender_id, profile_id=profile_id, level=level
+            db,
+            tid=tid,
+            tender_id=tender_id,
+            profile_id=profile_id,
+            level=level,
+            force_full=full,
         )
 
 
@@ -756,6 +801,7 @@ async def generation_status(
     level: str,
     profile_id: str | None = None,
     polls: int = 0,
+    full: int = 0,
     session=Depends(deps.get_optional_session),
     session_factory: Callable = Depends(deps.get_session_factory),
 ):
@@ -768,6 +814,11 @@ async def generation_status(
         return _hx_login()
     if level not in gen.GENERATABLE_LEVELS or not profile_id:
         return _not_found(request)
+    # Archive by plan: the general analysis (profile_id IS NULL) is not returned outside the window, otherwise
+    # reading /status/{level} would bypass the "Save" gate (review 26.10).
+    async with session_factory() as db:
+        if await archive_locked(db, session, tender_id):
+            return _not_found(request)
     return await _render_status(
         request,
         session_factory,
@@ -776,6 +827,7 @@ async def generation_status(
         profile_id,
         level,
         polls=polls,
+        full=bool(full) and level in STEPWISE_LEVELS,
     )
 
 
@@ -788,16 +840,27 @@ async def _render_status(
     level: str,
     *,
     polls: int,
+    full: bool = False,
 ) -> HTMLResponse:
-    """The artifact is ready → render the section (stop polling); not yet → pending / timeout."""
+    """Artifact ready → render the section (stop polling); not ready → pending/timeout.
+
+    ``full`` ("Analyze in full"): the previous non-step-by-step cache is still in the DB while
+    the new analysis runs, so only output with ``stepwise`` counts as ready.
+    """
     async with session_factory() as db:
         data = await svc.get_tender_analyses(
             db, tid=tid, tender_id=tender_id, profile_id=profile_id
         )
-    if data is None:
-        return _not_found(request)
-    output = data.outputs.get(level)
-    if output:
+        if data is None:
+            return _not_found(request)
+        output = data.outputs.get(level)
+        offer = (
+            {level: offer_full(await load_tenant_ai(db, tid), output)}
+            if output and level in STEPWISE_LEVELS
+            else None
+        )
+    ready = bool(output) and not (full and not (output or {}).get("stepwise"))
+    if ready:
         # The artifact appeared — the final render without hx-trigger (polling stops).
         return _slot(
             request,
@@ -806,6 +869,7 @@ async def _render_status(
             profile_id=profile_id,
             mode="content",
             output=output,
+            full_offer=offer,
         )
     if polls >= _MAX_POLLS:
         return _slot(
@@ -823,4 +887,5 @@ async def _render_status(
         profile_id=profile_id,
         mode="pending",
         polls=polls + 1,
+        full=full,
     )

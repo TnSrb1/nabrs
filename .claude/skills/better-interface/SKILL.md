@@ -133,6 +133,6 @@ List each check or interaction, the exact command or steps, and the observed res
 
 End with exactly one:
 
-- `Block` — one or more `HIGH` findings remain.
-- `Needs changes` — only `MEDIUM` or `LOW` findings remain.
-- `Approve` — no actionable findings remain and the claimed coverage was verified.
+- `Block`: one or more `HIGH` findings remain.
+- `Needs changes`: only `MEDIUM` or `LOW` findings remain.
+- `Approve`: no actionable findings remain and the claimed coverage was verified.

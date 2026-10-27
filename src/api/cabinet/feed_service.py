@@ -47,6 +47,8 @@ from src.db.models.tender_status import STATUS_LABELS, STATUSES
 from src.dedup.also_on import also_on_count_sql
 from src.domain.actuality import sql_no_deadline_fresh_tn
 from src.domain.tz import belgrade_days_within_sql, calendar_days_until
+from src.workers.matching import is_english_tender, match_haystack, match_reason
+from src.workers.why_matched import why_matched_value
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +130,9 @@ def _feed_select_body(extra_where: str = "") -> str:
     SELECT tender_id, profile_id, sent_at, title, customer_name, deadline_at,
            source_key, tender_url, source_label, profile_name, ai_level, delivered_ai_level,
            has_bid_verdict, has_checklist, has_draft, outbox_id,
-           amount_eur, published_at, canonical_confidence, also_on_n, capped, web_only
+           amount_eur, published_at, canonical_confidence, also_on_n, capped, web_only,
+           profile_keywords_include, profile_keywords_exclude, profile_keyword_dict,
+           profile_classifications
     FROM (
         SELECT DISTINCT ON (o.tender_id, o.profile_id)
             o.tender_id::text          AS tender_id,
@@ -152,7 +156,13 @@ def _feed_select_body(extra_where: str = "") -> str:
             delivered.level            AS delivered_ai_level,
             (bid.id IS NOT NULL)       AS has_bid_verdict,
             (checklist.id IS NOT NULL) AS has_checklist,
-            (draft.id IS NOT NULL)     AS has_draft
+            (draft.id IS NOT NULL)     AS has_draft,
+            -- Причина «Совпало» (why_matched): профильная половина; текст тендера
+            -- в выборку не тянем — см. _rows_to_items (описание только для страницы).
+            p.keywords_include         AS profile_keywords_include,
+            p.keywords_exclude         AS profile_keywords_exclude,
+            p.keyword_dict             AS profile_keyword_dict,
+            p.classifications          AS profile_classifications
         FROM delivery_outbox o
         JOIN tenders_normalized tn ON tn.id = o.tender_id
         JOIN profiles p ON p.id = o.profile_id
@@ -172,6 +182,7 @@ def _feed_select_body(extra_where: str = "") -> str:
               AND draft.profile_id = o.profile_id
               AND draft.level = 'draft'
         WHERE p.tenant_id = CAST(:tid AS uuid)
+          AND p.deleted_at IS NULL
           AND {_STATUS_IN}
           AND {_CURRENT_ONLY_PREDICATE}
           AND {_PROFILE_FILTER_PREDICATE}{extra_where}
@@ -252,6 +263,7 @@ def _feed_count_sql(extra_where: str = ""):
         JOIN tenders_normalized tn ON tn.id = o.tender_id
         JOIN profiles p ON p.id = o.profile_id
         WHERE p.tenant_id = CAST(:tid AS uuid)
+          AND p.deleted_at IS NULL
           AND {_STATUS_IN}
           AND {_CURRENT_ONLY_PREDICATE}
           AND {_PROFILE_FILTER_PREDICATE}{extra_where}
@@ -325,11 +337,12 @@ _HOT_DEADLINES_SQL = text(f"""
         JOIN tenders_normalized tn ON tn.id = o.tender_id
         JOIN profiles p ON p.id = o.profile_id
         WHERE p.tenant_id = CAST(:tid AS uuid)
+          AND p.deleted_at IS NULL
           AND {_STATUS_IN}
           AND tn.deadline_at IS NOT NULL
           AND tn.deadline_at > now()
           AND {belgrade_days_within_sql("tn.deadline_at", ":window_days")}
-        ORDER BY tn.id, tn.deadline_at ASC
+        ORDER BY tn.id, tn.deadline_at ASC, o.id DESC
     ) dedup
     ORDER BY deadline_at ASC
     LIMIT :limit
@@ -346,6 +359,7 @@ _URGENT_COUNT_SQL = text(f"""
     JOIN tenders_normalized tn ON tn.id = o.tender_id
     JOIN profiles p ON p.id = o.profile_id
     WHERE p.tenant_id = CAST(:tid AS uuid)
+      AND p.deleted_at IS NULL
       AND {_STATUS_IN}
       AND tn.deadline_at IS NOT NULL
       AND tn.deadline_at > now()
@@ -398,6 +412,9 @@ class FeedItem:
     capped: bool = False
     # Cabinet row without a live channel (#820): match found, nothing sent.
     web_only: bool = False
+    # The "Matched" line (right side of the pair, "gips · CPV 45421000") - the SAME logic
+    # as in Telegram/e-mail (:func:`_why_matched_of`). None - no reason.
+    why_matched: str | None = None
 
 
 @dataclass(frozen=True)
@@ -481,10 +498,62 @@ async def get_feed_items(
             },
         )
     ).all()
-    return [_row_to_feed_item(row) for row in rows]
+    return await _rows_to_items(db, rows)
 
 
-def _row_to_feed_item(row) -> FeedItem:
+# Tender text for the "Matched" reason: a separate query for the tenders of the PAGE.
+# It is not part of :func:`_feed_select_body` - the description is large, and DISTINCT ON
+# does not allow trimming the selection to LIMIT, so it would be pulled for the whole feed.
+_FEED_MATCH_TEXT_SQL = text("""
+    SELECT id::text AS tender_id, title_normalized, description_normalized,
+           language, classifications
+    FROM tenders_normalized
+    WHERE id = ANY(CAST(:ids AS uuid[]))
+""")
+
+
+async def _rows_to_items(db, rows) -> list[FeedItem]:
+    """Feed selection rows → :class:`FeedItem` with the "Matched" reason."""
+    ids = sorted({row.tender_id for row in rows})
+    texts = {}
+    if ids:
+        text_rows = (await db.execute(_FEED_MATCH_TEXT_SQL, {"ids": ids})).all()
+        texts = {r.tender_id: r for r in text_rows}
+    return [
+        _row_to_feed_item(
+            row, why_matched=_why_matched_of(row, texts.get(row.tender_id))
+        )
+        for row in rows
+    ]
+
+
+def _why_matched_of(row, tender) -> str | None:
+    """The "Matched" reason for a feed row - THE SAME functions as for delivery.
+
+    A mirror of ``delivery._LOAD_JOBS_SQL`` → ``match_haystack`` → ``match_reason``
+    (``delivery.py:700-740``) and ``adapters/base.match_reason_of``: a divergence
+    would show the web other words than the Telegram message for the same tender.
+    ``tender`` - a row of :data:`_FEED_MATCH_TEXT_SQL` or None (tender gone).
+    """
+    if tender is None:
+        return None
+    english = is_english_tender(tender.language, row.source_key)
+    classifications = tender.classifications
+    reason = match_reason(
+        row.profile_keywords_include,
+        row.profile_keywords_exclude,
+        match_haystack(
+            tender.title_normalized, tender.description_normalized, english=english
+        ),
+        classifications if isinstance(classifications, (dict, list)) else None,
+        row.profile_classifications,
+        keyword_dict_enabled=bool(row.profile_keyword_dict),
+        english=english,
+    )
+    return why_matched_value(reason)
+
+
+def _row_to_feed_item(row, why_matched: str | None = None) -> FeedItem:
     """Mapping of a feed selection row to :class:`FeedItem` (common for all paths)."""
     return FeedItem(
         tender_id=row.tender_id,
@@ -502,6 +571,7 @@ def _row_to_feed_item(row) -> FeedItem:
         also_on_n=int(getattr(row, "also_on_n", 0) or 0),
         capped=bool(getattr(row, "capped", False)),
         web_only=bool(getattr(row, "web_only", False)),
+        why_matched=why_matched,
         ai_actions=AiActions(
             delivered_analysis_level=row.delivered_ai_level,
             has_bid_verdict=bool(row.has_bid_verdict),
@@ -568,7 +638,7 @@ async def get_feed_page(
             },
         )
     ).all()
-    return [_row_to_feed_item(row) for row in rows]
+    return await _rows_to_items(db, rows)
 
 
 async def get_group_carry(

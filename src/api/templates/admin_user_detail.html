@@ -149,12 +149,47 @@
 <div class="card mb-4">
   <h2 class="font-medium mb-3">Сменить тариф</h2>
   <form method="post" action="/admin/users/{{ user.id }}/set-tier" class="flex items-center gap-3 flex-wrap">
-    <select name="tier" class="border border-slate-300 rounded-md px-3 py-2 text-sm">
+    <select name="tier" required class="border border-slate-300 rounded-md px-3 py-2 text-sm">
+      {% if user.tier not in tiers %}<option value="" disabled selected>—</option>{% endif %}
       {% for t in tiers %}
       <option value="{{ t }}" {% if t == user.tier %}selected{% endif %}>{{ t }}</option>
       {% endfor %}
     </select>
+    {% if user.tier and user.tier not in tiers %}
+    <span class="text-sm text-slate-500">Сейчас: {{ user.tier }}{% if user.tier == "starter" %} (легаси, назначить нельзя){% else %} — назначить нельзя{% endif %}</span>
+    {% endif %}
     <button type="submit" class="btn-secondary">Применить</button>
+  </form>
+</div>
+
+<!-- AI analysis: step-by-step mode and file count (owner decision 21.10) -->
+<div class="card mb-4">
+  <h2 class="font-medium mb-1">AI-разбор документации</h2>
+  <p class="text-xs text-slate-500 mb-3">Сейчас: режим — {{ user_ai.stepwise or 'умолчание тарифа (env off — выкл.)' }}, файлов — {{ user_ai.max_files or 'умолчание тарифа' }}. Пошаговый режим тратит деньги: включать только тестерам.</p>
+  <form method="post" action="/admin/users/{{ user.id }}/set-ai-mode" class="flex items-center gap-3 flex-wrap mb-3">
+    <label for="ai-mode" class="text-sm">Режим</label>
+    <select id="ai-mode" name="mode" class="border border-slate-300 rounded-md px-3 py-2 text-sm">
+      <option value="inherit" {% if not user_ai.stepwise %}selected{% endif %}>наследовать (env)</option>
+      {% for m in ai_modes %}
+      <option value="{{ m }}" {% if m == user_ai.stepwise %}selected{% endif %}>{{ {'off': 'выкл', 'auto': 'авто (решает Scout)', 'on': 'вкл (всегда)'}[m] }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn-secondary">Применить</button>
+  </form>
+  <form method="post" action="/admin/users/{{ user.id }}/set-ai-files" class="flex items-center gap-3 flex-wrap">
+    <label for="ai-files" class="text-sm">Файлов в разборе (1–{{ ai_max_files }}, пусто — умолчание тарифа)</label>
+    <input id="ai-files" type="number" name="files" min="1" max="{{ ai_max_files }}" value="{{ user_ai.max_files or '' }}" class="border border-slate-300 rounded-md px-3 py-2 text-sm" style="width:6rem">
+    <button type="submit" class="btn-secondary">Применить</button>
+  </form>
+</div>
+
+<!-- Add-on "Archive and analytics" (owner decision 22.10): the whole tender archive + analytics -->
+<div class="card mb-4">
+  <h2 class="font-medium mb-1">Дополнение «Архив и аналитика»</h2>
+  <p class="text-xs text-slate-500 mb-3">Сейчас: {{ 'выдано' if archive_addon else 'не выдано' }}. Снимает окно архива (Free 4 мес., Pro 12 мес.) и открывает аналитику; тариф и срок доступа не меняет.</p>
+  <form method="post" action="/admin/users/{{ user.id }}/set-archive-addon" class="flex items-center gap-3 flex-wrap">
+    <input type="hidden" name="on" value="{{ '0' if archive_addon else '1' }}">
+    <button type="submit" class="btn-secondary">{{ 'Снять дополнение' if archive_addon else 'Выдать дополнение' }}</button>
   </form>
 </div>
 

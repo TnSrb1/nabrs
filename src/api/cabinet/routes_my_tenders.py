@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from src.api import deps, repo
+from src.api.archive_access import archive_locked
 from src.api.config import CabinetSettings
 from src.api.cabinet.i18n import resolve_authed_lang
 from src.api.cabinet.tender_path import canonical_tender_id
@@ -57,14 +58,10 @@ async def _render_actions(
 ) -> HTMLResponse:
     """Re-renders ``_tender_actions.html`` with the tender’s current state."""
     async with session_factory() as db:
-        await repo.set_tenant(db, tid)
-        state = await svc.get_tender_state(db, tenant_id=tid, tender_id=tender_id)
-        folders = await svc.list_folders(db, tid)
-    return templates.TemplateResponse(
-        request,
-        "_tender_actions.html",
-        {"tender_id": tender_id, "state": state, "folders": folders},
-    )
+        ctx = await svc.get_tender_actions_context(
+            db, tenant_id=tid, tender_id=tender_id
+        )
+    return templates.TemplateResponse(request, "_tender_actions.html", ctx)
 
 
 # --------------------------------------------------------------------------- #
@@ -231,6 +228,10 @@ async def toggle_watch(
     tender_id = canon
     tid = session["tid"]
     async with session_factory() as db:
+        # Archive by plan (owner 22.10): entry into the funnel for an archived foreign tender → 404.
+        # One row in tender_user_status makes the tender "own" (tender_always_open).
+        if await archive_locked(db, session, tender_id):
+            return Response(status_code=404)
         await svc.set_watch(
             db, tenant_id=tid, tender_id=tender_id, watch=(watch == "on")
         )
@@ -262,6 +263,9 @@ async def set_status(
     tender_id = canon
     tid = session["tid"]
     async with session_factory() as db:
+        # Archive by plan (owner 22.10): a stage for an archived foreign tender → 404 (see toggle_watch).
+        if await archive_locked(db, session, tender_id):
+            return Response(status_code=404)
         ok = await svc.set_status(db, tenant_id=tid, tender_id=tender_id, status=status)
     if not ok:
         return HTMLResponse("Неизвестная стадия", status_code=400)
@@ -287,6 +291,9 @@ async def save_note(
     tender_id = canon
     tid = session["tid"]
     async with session_factory() as db:
+        # Archive by plan (owner 22.10): a note on an archived foreign tender → 404 (as for a folder).
+        if await archive_locked(db, session, tender_id):
+            return Response(status_code=404)
         await svc.save_note(db, tenant_id=tid, tender_id=tender_id, body=body)
     return await _render_actions(
         request, session_factory=session_factory, tid=tid, tender_id=tender_id
@@ -316,6 +323,9 @@ async def add_to_folder(
         return Response(status_code=404)
     tid = session["tid"]
     async with session_factory() as db:
+        # Archive by plan (owner 22.10): a folder for an archived foreign tender → 404 (see toggle_watch).
+        if await archive_locked(db, session, tender_id):
+            return Response(status_code=404)
         await svc.add_to_folder(
             db, tenant_id=tid, folder_id=folder_canon, tender_id=tender_id
         )

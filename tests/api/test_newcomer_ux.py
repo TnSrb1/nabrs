@@ -33,8 +33,9 @@ _LANDING = {
         "30 dana Pro besplatno · samo email, bez kartice",
         "Posle probnog perioda slanje staje, a kabinet ostaje otvoren; "
         "produženje do 30 dana možete zatražiti zahtevom iz kabineta — odluku donosi operater.",
-        "Uključeno u Pro (400 mesečno) i Business (1500). U probnom periodu — "
-        "demo: 10 automatskih AI-analiza tendera za ceo probni period, zatim samo na plaćenom tarifu.",
+        "Uključeno u Pro: 400 brzih AI-analiza mesečno i 10 dubinskih; u Business: 1500 brzih "
+        "i 50 dubinskih. U probnom periodu, demo: 10 automatskih AI-analiza tendera za ceo probni "
+        "period, zatim samo na plaćenom tarifu.",
         "Dobijate poklapanja u Telegramu ili na email-u i u kabinetu.",
     ),
     "ru": (
@@ -42,15 +43,17 @@ _LANDING = {
         "30 дней Pro бесплатно · только email, без карты",
         "После пробного периода рассылка останавливается, а кабинет "
         "остаётся открытым; продление до 30 дней — заявкой из кабинета, решение принимает оператор.",
-        "Входит в Pro (400 в месяц) и Business (1500). В пробном периоде — "
-        "демо: 10 авто-разборов тендеров на весь пробный период, дальше — только на платном тарифе.",
+        "Входит в Pro: 400 быстрых AI-разборов в месяц и 10 глубоких; в Business: 1500 быстрых "
+        "и 50 глубоких. В пробном периоде, демо: 10 авто-разборов тендеров на весь пробный период, "
+        "дальше только на платном тарифе.",
     ),
     "en": (
         "Serbian public tenders — only the ones that fit you",
         "30 days of Pro free · email only, no card",
         "After the trial delivery stops and the cabinet stays open; you can request an extension of up to 30 days from the cabinet — the operator decides.",
-        "Included in Pro (400 a month) and Business (1500). During the trial — "
-        "a demo: 10 automatic tender analyses for the whole trial period, then only on a paid plan.",
+        "Included in Pro: 400 quick AI reviews a month and 10 deep ones; in Business: 1500 quick "
+        "and 50 deep. During the trial, a demo: 10 automatic tender analyses for the whole trial "
+        "period, then only on a paid plan.",
     ),
 }
 

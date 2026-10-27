@@ -473,7 +473,8 @@ def test_route_set_tier_redirects():
     app.dependency_overrides[deps.get_optional_session] = lambda: _ADMIN_SESSION
     app.dependency_overrides[deps.get_settings] = _operator_settings
     client = TestClient(app, follow_redirects=False)
-    resp = client.post(f"/admin/users/{_UID}/set-tier", data={"tier": "starter"})
+    # starter is legacy - it cannot be assigned (422); the redirect is checked on the sold pro
+    resp = client.post(f"/admin/users/{_UID}/set-tier", data={"tier": "pro"})
     assert resp.status_code == 303
 
 
@@ -1196,3 +1197,222 @@ def test_admin_users_pager_keeps_sort_and_dir():
     resp = client.get("/admin/users?sort=access_until&dir=asc")
     assert resp.status_code == 200
     assert "?page=2&sort=access_until&dir=asc" in resp.text
+
+
+# --------------------------------------------------------------------------- #
+# starter - legacy: the admin panel does not assign it, but shows and finds tenants
+# --------------------------------------------------------------------------- #
+
+
+def test_admin_users_list_tier_options_exclude_starter(monkeypatch):
+    """The plan filter in the list: starter is not offered, the four sold ones are present."""
+    monkeypatch.setattr(routes_admin.svc, "list_users", _async(([], 0)))
+    monkeypatch.setattr(
+        routes_admin.svc,
+        "get_platform_stats",
+        _async(
+            SimpleNamespace(
+                tenders_all_time=0, tenders_month=0, tenders_day=0, users_total=0
+            )
+        ),
+    )
+    resp = _client_admin_monkeypatched().get("/admin/users")
+    assert resp.status_code == 200
+    assert 'value="starter"' not in resp.text
+    for tier in ("lite", "pro", "business", "enterprise"):
+        assert f'value="{tier}"' in resp.text
+
+
+def test_admin_users_list_filter_starter_shows_legacy_hint(monkeypatch):
+    """?tier=starter still works (a legacy tenant must be found);
+    it is not in the drop-down list, so there is a text label next to it."""
+    rows = [
+        SimpleNamespace(
+            id=_UID,
+            email="legacy@example.com",
+            created_at=_NOW,
+            tenant_id=_TID,
+            tier="starter",
+            access_active=True,
+            access_until=_FUTURE,
+            profile_count=1,
+        )
+    ]
+    monkeypatch.setattr(routes_admin.svc, "list_users", _async((rows, 1)))
+    monkeypatch.setattr(
+        routes_admin.svc,
+        "get_platform_stats",
+        _async(
+            SimpleNamespace(
+                tenders_all_time=0, tenders_month=0, tenders_day=0, users_total=1
+            )
+        ),
+    )
+    resp = _client_admin_monkeypatched().get("/admin/users?tier=starter")
+    assert resp.status_code == 200
+    assert "legacy@example.com" in resp.text
+    assert "Фильтр: starter (легаси, назначить нельзя)" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_list_users_tier_filter_starter_still_finds_legacy_tenant():
+    """Service: the starter filter does not cut out a legacy tenant."""
+    rows = [
+        _scan_row(email="legacy@company.rs", tier="starter"),
+        _scan_row(
+            id="cccc0000-0000-0000-0000-000000000009",
+            email="pro@company.rs",
+            tier="pro",
+        ),
+    ]
+    fs = FakeSession(results=[FakeResult(items=rows)])
+    users, total = await svc.list_users(fs, page=1, tier="starter")
+    assert total == 1
+    assert users[0].email == "legacy@company.rs"
+
+
+def test_admin_user_detail_tier_options_exclude_starter(monkeypatch):
+    """Card: the plan change form does not offer starter."""
+    user = _user_row(tier="pro", access_active=True, days_left=30)
+    monkeypatch.setattr(routes_admin.svc, "get_user", _async(user))
+    monkeypatch.setattr(routes_admin.svc, "get_user_delivered_count", _async(0))
+    resp = _client_admin_monkeypatched().get(f"/admin/users/{_UID}")
+    assert resp.status_code == 200
+    assert 'value="starter"' not in resp.text
+    for tier in ("pro", "business", "enterprise"):
+        assert f'value="{tier}"' in resp.text
+
+
+def test_admin_user_detail_legacy_starter_tenant_renders_200(monkeypatch):
+    """Tenant already on starter: the card does not crash, the plan is visible as text."""
+    user = _user_row(tier="starter", access_active=True, days_left=30)
+    monkeypatch.setattr(routes_admin.svc, "get_user", _async(user))
+    monkeypatch.setattr(routes_admin.svc, "get_user_delivered_count", _async(0))
+    resp = _client_admin_monkeypatched().get(f"/admin/users/{_UID}")
+    assert resp.status_code == 200
+    assert 'value="starter"' not in resp.text
+    assert "Сейчас: starter (легаси, назначить нельзя)" in resp.text
+
+
+def test_route_set_tier_starter_rejected_without_write():
+    """POST tier=starter → 422 "Invalid plan"; the write is never reached."""
+    fs = FakeSession(
+        results=[FakeResult(items=[SimpleNamespace(email=_OPERATOR_EMAIL)])]
+    )
+    app.dependency_overrides[deps.get_session_factory] = lambda: make_session_factory(
+        fs
+    )
+    app.dependency_overrides[deps.get_optional_session] = lambda: _ADMIN_SESSION
+    app.dependency_overrides[deps.get_settings] = _operator_settings
+    client = TestClient(app, follow_redirects=False)
+    resp = client.post(f"/admin/users/{_UID}/set-tier", data={"tier": "starter"})
+    assert resp.status_code == 422
+    assert resp.text == "Неверный тариф"
+    assert fs.committed == 0
+    assert not any("app_admin_set_tier" in sql for sql, _ in fs.executed)
+
+
+def test_route_set_tier_pro_still_writes():
+    """POST tier=pro → the old behaviour: a write of app_admin_set_tier with pro, redirect."""
+    user_row = _user_row()
+    fs = FakeSession(
+        results=[
+            FakeResult(items=[SimpleNamespace(email=_OPERATOR_EMAIL)]),
+            FakeResult(items=[user_row]),
+            FakeResult(),
+        ]
+    )
+    app.dependency_overrides[deps.get_session_factory] = lambda: make_session_factory(
+        fs
+    )
+    app.dependency_overrides[deps.get_optional_session] = lambda: _ADMIN_SESSION
+    app.dependency_overrides[deps.get_settings] = _operator_settings
+    client = TestClient(app, follow_redirects=False)
+    resp = client.post(f"/admin/users/{_UID}/set-tier", data={"tier": "pro"})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/admin/users/{_UID}"
+    tier_calls = [p for sql, p in fs.executed if "app_admin_set_tier" in sql]
+    assert tier_calls and tier_calls[0]["tier"] == "pro"
+
+
+@pytest.mark.asyncio
+async def test_service_set_tier_rejects_starter():
+    """Service: starter - ValueError before the write (defense-in-depth on top of the route)."""
+    fs = FakeSession(results=[FakeResult()])
+    with pytest.raises(ValueError, match="Недопустимый тариф"):
+        await svc.set_tier(
+            fs,
+            admin_uid="aaaa0000-0000-0000-0000-000000000001",
+            tenant_id=_TID,
+            tier="starter",
+        )
+    assert fs.committed == 0
+    assert not any("app_admin_set_tier" in sql for sql, _ in fs.executed)
+
+
+# --------------------------------------------------------------------------- #
+# lite - the base tier of trial (registration/bot): the admin panel does not assign it
+# (owner 26.10: trial/Free are obtained only through registration on the site).
+# --------------------------------------------------------------------------- #
+
+
+def test_route_set_tier_lite_rejected_without_write():
+    """POST tier=lite → 422 "Invalid plan"; the plan does not change, there is no write."""
+    fs = FakeSession(
+        results=[FakeResult(items=[SimpleNamespace(email=_OPERATOR_EMAIL)])]
+    )
+    app.dependency_overrides[deps.get_session_factory] = lambda: make_session_factory(
+        fs
+    )
+    app.dependency_overrides[deps.get_optional_session] = lambda: _ADMIN_SESSION
+    app.dependency_overrides[deps.get_settings] = _operator_settings
+    client = TestClient(app, follow_redirects=False)
+    resp = client.post(f"/admin/users/{_UID}/set-tier", data={"tier": "lite"})
+    assert resp.status_code == 422
+    assert resp.text == "Неверный тариф"
+    assert fs.committed == 0
+    assert not any("app_admin_set_tier" in sql for sql, _ in fs.executed)
+
+
+def test_admin_user_detail_tier_options_exclude_lite(monkeypatch):
+    """Card: the plan change form does not offer lite (pro/business/enterprise are there)."""
+    user = _user_row(tier="pro", access_active=True, days_left=30)
+    monkeypatch.setattr(routes_admin.svc, "get_user", _async(user))
+    monkeypatch.setattr(routes_admin.svc, "get_user_delivered_count", _async(0))
+    resp = _client_admin_monkeypatched().get(f"/admin/users/{_UID}")
+    assert resp.status_code == 200
+    assert 'value="lite"' not in resp.text
+    for tier in ("pro", "business", "enterprise"):
+        assert f'value="{tier}"' in resp.text
+
+
+def test_admin_user_detail_trial_tenant_lite_not_preselected(monkeypatch):
+    """Trial tenant (tier=lite): the form has no submittable default value.
+
+    Otherwise the browser would send the first item of the list (pro) when "Apply" is pressed
+    without a choice - the plan would change silently. An empty disabled item + required.
+    """
+    user = _user_row(tier="lite", access_active=True, days_left=30)
+    monkeypatch.setattr(routes_admin.svc, "get_user", _async(user))
+    monkeypatch.setattr(routes_admin.svc, "get_user_delivered_count", _async(0))
+    resp = _client_admin_monkeypatched().get(f"/admin/users/{_UID}")
+    assert resp.status_code == 200
+    assert '<option value="" disabled selected>' in resp.text
+    assert "Сейчас: lite — назначить нельзя" in resp.text
+
+
+def test_admin_users_list_filter_keeps_lite(monkeypatch):
+    """The plan filter in the list still contains lite: otherwise trial tenants cannot be found."""
+    monkeypatch.setattr(routes_admin.svc, "list_users", _async(([], 0)))
+    monkeypatch.setattr(
+        routes_admin.svc,
+        "get_platform_stats",
+        _async(
+            SimpleNamespace(
+                tenders_all_time=0, tenders_month=0, tenders_day=0, users_total=0
+            )
+        ),
+    )
+    resp = _client_admin_monkeypatched().get("/admin/users")
+    assert resp.status_code == 200
+    assert 'value="lite"' in resp.text

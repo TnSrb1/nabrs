@@ -45,6 +45,10 @@ class _LimitsSession(FakeSession):
 
     async def execute(self, statement, params=None):
         sql = str(statement)
+        if (
+            "ai_stepwise" in sql
+        ):  # tenant AI settings (0059): NULL, the queue is not touched
+            return FakeResult()
         if not any(k in sql for k in ("tenants", "ai_usage", "ai_analysis_level")):
             return await super().execute(statement, params)
         self.executed.append((sql, params))

@@ -61,7 +61,7 @@
   <text x="305" y="118" font-size="15" font-weight="700" fill="#eef2fb">Ingest worker</text><text x="305" y="140">fetch, normalize</text><text x="305" y="158">polite rate limit</text>
   <rect x="440" y="90" width="200" height="240" rx="14" fill="#161e30" stroke="#74d3c4" stroke-width="2.5"/>
   <text x="540" y="122" font-size="16" font-weight="700" fill="#eef2fb">PostgreSQL 16</text><text x="540" y="142">+ pgvector (next step)</text>
-  <text x="540" y="182">tenders</text><text x="540" y="206">company profiles</text><text x="540" y="230">row-level security</text><text x="540" y="254">delivery outbox</text><text x="540" y="278">AI analyses</text><text x="540" y="302">58 migrations</text>
+  <text x="540" y="182">tenders</text><text x="540" y="206">company profiles</text><text x="540" y="230">row-level security</text><text x="540" y="254">delivery outbox</text><text x="540" y="278">AI analyses</text><text x="540" y="302">60 migrations</text>
   <rect x="700" y="90" width="150" height="80" rx="12" fill="#161e30" stroke="#34e39b" stroke-width="2"/>
   <text x="775" y="112" font-size="15" font-weight="700" fill="#eef2fb">Routing worker</text><text x="775" y="131" font-size="12">A: CPV, region, budget,</text><text x="775" y="147" font-size="12">deadline, procedure</text><text x="775" y="163" font-size="12">B: keyword rules</text>
   <rect x="230" y="250" width="150" height="80" rx="12" fill="#161e30" stroke="#b18cff" stroke-width="2"/>

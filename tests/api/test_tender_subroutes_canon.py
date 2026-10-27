@@ -239,7 +239,7 @@ def test_post_folder_remove_urn_operates_on_canonical_id(monkeypatch):
 def test_post_generate_urn_operates_on_canonical_id(monkeypatch):
     seen = {}
 
-    async def _precheck(db, *, tid, tender_id, profile_id, level):
+    async def _precheck(db, *, tid, tender_id, profile_id, level, **kwargs):
         seen["tender_id"] = tender_id
         return gen.STATUS_NO_TENDER
 

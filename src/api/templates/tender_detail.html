@@ -95,7 +95,12 @@
   {% from "_ai_artifact.html" import render as render_artifact with context %}
   {% set deep = data.deep_analysis %}
   {% if deep %}
+  <div id="ai-slot-deep">
   {{ render_artifact('deep', deep) }}
+  {% with level='deep', tender_id=data.tender_id, profile_id=data.profile_id %}
+  {% include "_ai_full_offer.html" %}
+  {% endwith %}
+  </div>
   {% elif auto_analysis is defined and auto_analysis and auto_analysis.state != 'ok' %}
   {# The profile asked to analyze the stream, but this tender came WITHOUT an analysis:
      the limit / the demo is exhausted or the plan no longer gives the auto analysis. We show the reason

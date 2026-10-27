@@ -17,6 +17,21 @@ from __future__ import annotations
 TIER_ORDER: tuple[str, ...] = ("lite", "starter", "pro", "business", "enterprise")
 _RANK = {name: i for i, name in enumerate(TIER_ORDER)}
 
+# Tiers the admin panel may assign. ``starter`` is a legacy tier: it is not sold
+# (see ``src.plans.catalog``) and may remain on existing tenants, but the admin
+# cannot assign it. ``lite`` is the base tier of a trial tenant: trial access is
+# granted only by self-registration (owner 26.10), so the admin cannot assign it
+# either. ``TIER_ORDER`` is NOT narrowed: ranks, limits and CHECK 0027 depend on
+# the full list.
+_NOT_ASSIGNABLE = frozenset({"starter", "lite"})
+ASSIGNABLE_TIERS: tuple[str, ...] = tuple(
+    t for t in TIER_ORDER if t not in _NOT_ASSIGNABLE
+)
+
+# Tenant-list filter: everything except the legacy ``starter`` (found via ``?tier=``
+# and a text hint). ``lite`` stays: trial tenants are found by it.
+FILTER_TIERS: tuple[str, ...] = tuple(t for t in TIER_ORDER if t != "starter")
+
 
 def normalize_tier(tier: str | None) -> str:
     """Brings an arbitrary value to a known plan (the fallback is lite)."""

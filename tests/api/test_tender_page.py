@@ -111,9 +111,11 @@ def test_tender_page_i18n_parity_labels():
     assert "Start for free" in resp_en.text
 
 
-def test_tender_page_urgency_badge():
+def test_tender_page_urgency_badge(freeze_feed_clock):
     """A burning deadline (≤7 d.) → the urgency accent."""
-    tender = _tender(deadline_at=datetime.now(timezone.utc) + timedelta(days=2))
+    # 23.10 14:00 CEST → 25.10 23:00 CET (DST 25.10 inside the window): 2 calendar days.
+    freeze_feed_clock(datetime(2026, 10, 23, 12, tzinfo=timezone.utc))
+    tender = _tender(deadline_at=datetime(2026, 10, 25, 22, tzinfo=timezone.utc))
     session = FakeSession(results=[FakeResult(items=[tender])])
     client = _client(session)
     resp = client.get("/tender/11111111-1111-4111-8111-111111111111?lang=ru")

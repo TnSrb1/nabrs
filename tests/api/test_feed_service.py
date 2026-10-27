@@ -55,6 +55,9 @@ class _Session:
         sql = str(statement)
         if "set_config" in sql or "app.current_tenant_id" in sql:
             return _Result()
+        # The tender text for "Matched" is a separate query: empty here (there is no reason).
+        if "FROM tenders_normalized" in sql and "description_normalized" in sql:
+            return _Result(rows=[])
         return self._results.pop(0) if self._results else _Result()
 
 
@@ -135,9 +138,28 @@ async def test_feed_items_empty():
 # --------------------------------------------------------------------------- #
 
 
+def _utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+
+
+# (now in UTC, deadline in UTC, expected CALENDAR days in Belgrade - by hand).
+HOT_DEADLINE_CASES = [
+    # 23.10 14:00 CEST → 26.10 23:00 CET (after DST 25.10): 3 calendar days.
+    ("2026-10-23 12:00", "2026-10-26 22:00", 3),
+    # 23.10 00:38 CEST, DST window: "+72 h" → 25.10 23:38 CET: 2 calendar days.
+    ("2026-10-22 22:38", "2026-10-25 22:38", 2),
+    # 23.10 00:55 CEST (Belgrade midnight): "+72 h" → 25.10 23:55 CET: 2 days.
+    ("2026-10-22 22:55", "2026-10-25 22:55", 2),
+]
+
+
 @pytest.mark.asyncio
-async def test_hot_deadlines_maps_fields_and_days_left():
-    deadline = datetime.now(timezone.utc) + timedelta(days=3)
+@pytest.mark.parametrize(("now", "deadline", "expected"), HOT_DEADLINE_CASES)
+async def test_hot_deadlines_maps_fields_and_days_left(
+    freeze_feed_clock, now, deadline, expected
+):
+    freeze_feed_clock(_utc(now))
+    deadline = _utc(deadline)
     row = SimpleNamespace(
         tender_id="cccc",
         title="Изградња пута",
@@ -154,7 +176,7 @@ async def test_hot_deadlines_maps_fields_and_days_left():
     assert d.customer_name == "ЈП Путеви Србије"
     assert d.deadline_at == deadline
     assert d.tender_url == "https://portal.rs/t/2"
-    assert d.days_left in (3, 4)  # ceil depends on the current time within the day
+    assert d.days_left == expected  # a literal with frozen clocks, not a range
 
 
 @pytest.mark.asyncio
@@ -202,6 +224,9 @@ class _PagingSession:
         sql = str(statement)
         if "set_config" in sql or "app.current_tenant_id" in sql:
             return _Result()
+        # The tender text for "Matched" is a separate query: empty here (there is no reason).
+        if "FROM tenders_normalized" in sql and "description_normalized" in sql:
+            return _Result(rows=[])
         if "COUNT(*)" in sql:
             return _Result(scalar=len(self._dataset))
         limit = params["limit"]
@@ -312,6 +337,9 @@ class _PredicateSession:
         params = params or {}
         if "set_config" in sql or "app.current_tenant_id" in sql:
             return _Result()
+        # The tender text for "Matched" is a separate query: empty here (there is no reason).
+        if "FROM tenders_normalized" in sql and "description_normalized" in sql:
+            return _Result(rows=[])
         rows = self._visible(sql, params)
         if "COUNT(*)" in sql:
             return _Result(scalar=len(rows))
@@ -573,6 +601,9 @@ class _SqlCaptureSession:
         sql = str(statement)
         if "set_config" in sql or "app.current_tenant_id" in sql:
             return _Result()
+        # The tender text for "Matched" is a separate query: empty here (there is no reason).
+        if "FROM tenders_normalized" in sql and "description_normalized" in sql:
+            return _Result(rows=[])
         self.last_sql = sql
         return _Result(rows=[])
 
@@ -670,6 +701,9 @@ class _OrderingSession:
         params = params or {}
         if "set_config" in sql or "app.current_tenant_id" in sql:
             return _Result()
+        # The tender text for "Matched" is a separate query: empty here (there is no reason).
+        if "FROM tenders_normalized" in sql and "description_normalized" in sql:
+            return _Result(rows=[])
         rows = self._dataset
         if self._actual_only and "tn.deadline_at >= now()" in sql:
             now = datetime.now(timezone.utc)

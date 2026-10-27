@@ -24,9 +24,10 @@
    in the first. "my_board" / "my_folder" (routes_tender_ai._CARD_TITLE_VIEWS) are
    the same markup / link, different ids; the switch is `in_folder`,
    which the calling template (my_tenders.html) already sets for the folders column.
-   Without a profile_id (the tender does not resolve to any profile of the tenant) —
-   we leave the external link without the toggle: a 404 is worse than an honest link to the portal
-   (the project rules). #}
+   folders. Without profile_id (the tender does not resolve to any profile of the tenant,
+   e.g. saved from the public card - save-from-portal #882) - no toggle:
+   the title leads to the public card /tender/<id> in the same tab (#881),
+   the portal - a secondary "Original". The cabinet /app/tenders/{id} without profile_id = 404. #}
 <li class="fn-row">
   {% if row.profile_id %}
   {% with tender_id=row.tender_id, profile_id=row.profile_id,
@@ -37,10 +38,16 @@
           show_original=true, unavailable=false, original_lang="sr" %}
   {% include "_card_title.html" %}
   {% endwith %}
-  {% elif row.tender_url %}
-  <a href="{{ row.tender_url }}" target="_blank" rel="noopener" class="fn-row__title">{{ row.title }}</a>
   {% else %}
-  <span class="fn-row__title">{{ row.title }}</span>
+  {# Without a profile there is no toggle (nothing to translate via the feed): the title leads to
+     OUR public card in the same tab (#881 - the cabinet /app/tenders/{id}
+     without profile_id returns 404). The portal - via a secondary link "Original". The partial
+     _card_title.html is not taken here: without show_original it would give an empty block
+     and an id with an empty profile_id. #}
+  <a href="/tender/{{ row.tender_id }}" class="fn-row__title">{{ row.title }}</a>
+  {% if row.tender_url %}
+  <p class="mt-1"><a href="{{ row.tender_url }}" target="_blank" rel="noopener" class="act-btn" title="{{ t.ct_open_portal_title }}">{{ t.ct_open_portal }}</a></p>
+  {% endif %}
   {% endif %}
   {% if row.customer_name %}<p class="fn-row__meta">🏛 {{ row.customer_name }}</p>{% endif %}
   {% if row.source_label %}<p class="fn-row__meta">🌐 {{ t.src_label }}: {{ row.source_label }}</p>{% endif %}

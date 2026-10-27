@@ -23,7 +23,8 @@ ZERO_TEXT = "пока нет доставок"
 def _fresh(pid="p-1", **kw):
     # The topic is required: without it matches_anything gives False and the SQL is not executed at all.
     kw.setdefault("keywords_include", [{"all_of": ["licenc"]}])
-    return _profile(id=pid, created_at=NOW - timedelta(days=1), **kw)
+    kw.setdefault("created_at", NOW - timedelta(days=1))
+    return _profile(id=pid, **kw)
 
 
 def _stub_counts(monkeypatch, value=5):
@@ -107,7 +108,12 @@ async def test_db_queries_do_not_grow_with_template_count():
 
 
 def _dashboard(monkeypatch, *, count, locale="ru"):
-    monkeypatch.setattr(routes_profiles.svc, "list_profiles", _async([_fresh()]))
+    # The route takes "now" from the clock, not from NOW: the template is "fresh" relative to the start-up clock,
+    # otherwise from 24.10.2026 09:31 UTC (NOW + 7 days) the hint silently disappears.
+    fresh_at = datetime.now(timezone.utc) - timedelta(days=1)
+    monkeypatch.setattr(
+        routes_profiles.svc, "list_profiles", _async([_fresh(created_at=fresh_at)])
+    )
     monkeypatch.setattr(routes_profiles.svc, "downgrade_notice", _async([]))
     monkeypatch.setattr(
         routes_profiles.stats_service,

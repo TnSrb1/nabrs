@@ -18,7 +18,7 @@
   <text x="640" y="28" class="ttl" text-anchor="middle">Diagram 1. Where things physically run</text>
 
   <!-- ZONE 1: VPS Netherlands -->
-  <text x="40" y="60" class="zone-ttl">ZONE 1 — a VPS in the Netherlands (Docker Compose)</text>
+  <text x="40" y="60" class="zone-ttl">ZONE 1: a VPS in the Netherlands (Docker Compose)</text>
   <rect x="20" y="68" width="730" height="540" rx="8" fill="#f7fafc" stroke="#2d3748" stroke-width="2.2" stroke-dasharray="6 4"/>
 
   <!-- Docker container blocks inside the VPS -->
@@ -88,7 +88,7 @@
   <!-- VPS resource info -->
   <rect x="40" y="360" width="690" height="60" rx="5" fill="#fafafa" stroke="#a0aec0" stroke-width="1.5"/>
   <text x="385" y="380" class="box-ttl" text-anchor="middle">VPS resources</text>
-  <text x="385" y="396" class="box-sub" text-anchor="middle">Minimum: 2 vCPU, 4 GB RAM, 80 GB NVMe; recommendation — Hetzner CPX22 (€7.99/month) or the currently rented VPS</text>
+  <text x="385" y="396" class="box-sub" text-anchor="middle">Minimum: 2 vCPU, 4 GB RAM, 80 GB NVMe; recommendation: Hetzner CPX22 (€7.99/month) or the currently rented VPS</text>
   <text x="385" y="411" class="box-tag" text-anchor="middle">resource monitoring via the Better Stack agent</text>
 
   <!-- VPS management -->
@@ -102,7 +102,7 @@
   <text x="55" y="568" class="box-sub">• Container healthchecks → Healthchecks.io pings → an alert in Telegram</text>
 
   <!-- ZONE 2: External SaaS -->
-  <text x="780" y="60" class="zone-ttl">ZONE 2 — External SaaS services</text>
+  <text x="780" y="60" class="zone-ttl">ZONE 2: External SaaS services</text>
   <rect x="760" y="68" width="500" height="540" rx="8" fill="#fff5f7" stroke="#b83280" stroke-width="2.2" stroke-dasharray="6 4"/>
 
   <!-- Anthropic -->
@@ -188,7 +188,7 @@
   <text x="1010" y="591" class="box-sub" text-anchor="middle">OpenAI API (embeddings only, &lt;€1/month) · Proton Mail (mail for the team) · 1Password (secrets)</text>
 
   <!-- ZONE 3: Devs -->
-  <text x="40" y="640" class="zone-ttl">ZONE 3 — The development team</text>
+  <text x="40" y="640" class="zone-ttl">ZONE 3: The development team</text>
   <rect x="20" y="648" width="730" height="225" rx="8" fill="#f0fff4" stroke="#15803d" stroke-width="2.2" stroke-dasharray="6 4"/>
 
   <rect x="40" y="670" width="220" height="80" rx="5" fill="#fff" stroke="#15803d" stroke-width="1.6"/>
@@ -234,7 +234,7 @@
   <text x="630" y="839" class="box-tag" text-anchor="middle">passwords of customer services</text>
 
   <!-- ZONE 4: Subscribers -->
-  <text x="780" y="640" class="zone-ttl">ZONE 4 — Subscriber devices</text>
+  <text x="780" y="640" class="zone-ttl">ZONE 4: Subscriber devices</text>
   <rect x="760" y="648" width="500" height="225" rx="8" fill="#fffbeb" stroke="#92400e" stroke-width="2.2" stroke-dasharray="6 4"/>
 
   <rect x="780" y="670" width="220" height="80" rx="5" fill="#fff" stroke="#92400e" stroke-width="1.6"/>

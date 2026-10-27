@@ -82,7 +82,7 @@ import asyncio
 import contextlib
 import html
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from uuid import uuid4
 
@@ -771,11 +771,22 @@ async def create_subscriber(
     """
     new_tenant_id = uuid4()
     await set_current_tenant(session, new_tenant_id)  # GUC before the first flush (RLS)
+    # The trial period - as at web registration (auth_service): TRIAL_DAYS, one date for
+    # both axes (trial_until and access_until). NULL in access_until = "unlimited".
+    # Lazy import: a module-level import of src.api.config would pull the mail env into the graph
+    # of the bot start (tests/quality/test_env_contract.py), and the bot does not send letters.
+    from src.api.config import get_cabinet_settings
+
+    trial_until = datetime.now(timezone.utc) + timedelta(
+        days=get_cabinet_settings().trial_days
+    )
     tenant = Tenant(
         id=new_tenant_id,
         country_code="RS",
         tier="lite",  # the internal canon of tiers (R8); 'free' — the storefront, not the storage
         status="trial",
+        trial_until=trial_until,
+        access_until=trial_until,
         locale=language,
         tz="Europe/Belgrade",
     )
@@ -1907,6 +1918,8 @@ async def on_deep_analysis(callback: CallbackQuery) -> None:
         try:
             for chunk in result.html_chunks:
                 await callback.message.answer(chunk)
+            if result.offer_full:
+                await _offer_full_analysis(callback, locale, "deep", tender_id)
         except (
             Exception
         ):  # noqa: BLE001 — the message was deleted / the chat is unavailable
@@ -1929,6 +1942,120 @@ async def on_deep_analysis(callback: CallbackQuery) -> None:
     else:
         # model_error / no_tender / other
         await callback.message.answer(bot_t(locale, "err_deep"))
+
+
+async def _offer_full_analysis(
+    callback: CallbackQuery, locale: str, short: str, tender_id: str
+) -> None:
+    """The cached analysis was not built step by step and the tenant is in auto|on mode → the "Analyze in full" button.
+
+    ``ai:full:{deep|chk}:{tender_id}`` (≤64 bytes). The press goes through the same limit gate.
+    """
+    msg = callback.message
+    if msg is None:
+        return
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=bot_t(locale, "ai_full_btn"),
+                    callback_data=f"ai:full:{short}:{tender_id}",
+                )
+            ]
+        ]
+    )
+    await msg.answer(bot_t(locale, "ai_full_offer"), reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("ai:full:"))
+async def on_full_analysis(callback: CallbackQuery) -> None:
+    """ "🔍 Analyze in full": ``ai:full:{deep|chk}:{tender_id}`` → step-by-step analysis.
+
+    Replaces the non-step-by-step cache (a new paid generation): the limit gate comes FIRST, as in
+    ``on_deep_analysis`` / ``on_compliance_checklist``; the server-side check "tenant
+    mode ≠ off and the cache is not step-by-step" lives inside the services (``force_full``).
+    """
+    parts = (callback.data or "").split(":", 3)
+    if len(parts) != 4 or parts[2] not in ("deep", "chk") or not parts[3]:
+        await callback.answer(
+            bot_t(_tg_locale(callback), "ai_bad_tender"), show_alert=True
+        )
+        return
+    msg = callback.message
+    if msg is None:
+        await callback.answer()
+        return
+    short, tender_id = parts[2], parts[3]
+    level = "deep" if short == "deep" else "checklist"
+    chat_id = msg.chat.id
+
+    from src.bots.ai_gate import ai_gate
+    from src.bots.compliance_checklist_service import run_compliance_checklist
+    from src.bots.deep_analysis_service import run_deep_analysis
+
+    async with session_scope() as session:
+        locale = await resolve_bot_locale(session, chat_id)
+        gate = await ai_gate(session, chat_id=chat_id, level=level)
+        if gate.status == "limit_exhausted":
+            await _reply_limit_exhausted(
+                callback,
+                locale,
+                level=level,
+                text_key="limit_deep" if level == "deep" else "limit_ai",
+                tier=gate.tier,
+            )
+            return
+        await callback.answer(bot_t(locale, "ai_full_progress"))
+        if level == "deep":
+            deep = await run_deep_analysis(
+                session,
+                tender_id=tender_id,
+                chat_id=chat_id,
+                locale=locale,
+                force_full=True,
+            )
+            status, chunks = deep.status, deep.html_chunks
+        else:
+            chk = await run_compliance_checklist(
+                session,
+                tender_id=tender_id,
+                chat_id=chat_id,
+                locale=locale,
+                force_full=True,
+            )
+            status, chunks = chk.status, (chk.html,) if chk.html else ()
+        profile_id = (
+            await _cabinet_profile_id(session, chat_id)
+            if level == "checklist" and status == "success"
+            else None
+        )
+
+    if status == "success" and chunks:
+        if level == "deep":
+            for chunk in chunks:
+                await msg.answer(chunk)
+        else:
+            await _send_ai_chunks(
+                msg,
+                _ai_reply_chunks(chunks[0], locale, tender_id, profile_id),
+                label="chk",
+                chat_id=chat_id,
+                tender_id=tender_id,
+            )
+    elif status == "frozen":
+        await msg.answer(bot_t(locale, "frozen"))
+    elif status == "no_account":
+        await msg.answer(
+            bot_t(locale, "watching_no_account"), reply_markup=_unlinked_markup(locale)
+        )
+    elif status == "gate_pro":
+        await msg.answer(bot_t(locale, "gate_deep" if level == "deep" else "gate_chk"))
+    elif status == "limit_exhausted":
+        await msg.answer(bot_t(locale, "limit_deep" if level == "deep" else "limit_ai"))
+    elif status == "model_busy":
+        await msg.answer(bot_t(locale, "model_busy"))
+    else:
+        await msg.answer(bot_t(locale, "err_deep" if level == "deep" else "err_chk"))
 
 
 @router.callback_query(F.data.startswith("ai:bid:"))
@@ -2086,6 +2213,8 @@ async def on_compliance_checklist(callback: CallbackQuery) -> None:
             chat_id=chat_id,
             tender_id=tender_id,
         )
+        if result.offer_full:
+            await _offer_full_analysis(callback, locale, "chk", tender_id)
     elif result.status == "frozen":
         await callback.message.answer(bot_t(locale, "frozen"))
     elif result.status == "no_account":

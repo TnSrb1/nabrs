@@ -12,7 +12,9 @@ import logging
 import httpx
 import pytest
 
+from src.parsers.capabilities import SourceCapabilities
 from src.workers.flow_observability import (
+    CompletenessFacts,
     MIN_SAMPLE_FOR_COMPLETENESS_ALERT,
     DOCUMENTS_MAX_FILES,
     TENDER_FIXED_REQUEST_BUDGET,
@@ -158,29 +160,37 @@ def test_build_rate_pass_log_contains_numbers_and_endpoint() -> None:
 # --------------------------------------------------------------------------- #
 #  The request budget per card (Test C)
 # --------------------------------------------------------------------------- #
-def test_request_budget_literals_are_four_plus_twelve() -> None:
-    """‼️ The literals — NOT from another constant: if someone raises the budget, this test must notice and force a justification by figures, as it is justified now (a measurement of 168 cards on 22.09.2026, see the docstring of the constants).
+def test_request_budget_literals_are_four_plus_thirty() -> None:
+    """‼️ The literals are NOT from another constant: if someone raises the budget, this
+    test must notice and force them to justify it with numbers, as it is justified
+    now (a measurement of 168 cards on 22.09.2026, see the constants' docstring).
 
-    4 — the fixed part of the card (the lots + the HTML + the plan + the list of files), 12 — the ceiling of the downloadable files; 16 — the absolute ceiling of the price of the card, exactly the maximum that was observed in production.
+    4 is the fixed part of a card (lots + HTML + plan + file list),
+    30 is the cap on downloaded files (21.10.2026, was 12); 34 is the absolute cap
+    on the card price. Before 21.10 this was 4+12=16 — exactly the maximum observed in production.
     """
     assert TENDER_FIXED_REQUEST_BUDGET == 4
-    assert DOCUMENTS_MAX_FILES == 12
-    assert TENDER_REQUEST_CEILING == 16
+    assert DOCUMENTS_MAX_FILES == 30
+    assert TENDER_REQUEST_CEILING == 34
 
 
-def test_documents_max_files_matches_parser() -> None:
-    """‼️ The guard of the duplicate: the worker does not import the constant from the parser, so there is nothing left to catch the divergence with. If they diverge, the budget silently stops matching how many files the adapter really downloads."""
+def test_documents_max_files_is_parser_constant_literal() -> None:
+    """One source of truth: the worker imports the parser's `_MAX_FILES` (no duplicate),
+    the value is pinned as a literal — changing the cap must be deliberate."""
     from src.parsers.jnportal.documents_fetch import _MAX_FILES
 
-    assert DOCUMENTS_MAX_FILES == _MAX_FILES
+    assert _MAX_FILES == 30
+    assert DOCUMENTS_MAX_FILES is _MAX_FILES
 
 
 def test_tender_request_budget_is_fixed_part_plus_one_per_file() -> None:
     """The expectations — literals from the measurement of production, not through the same formula."""
     assert tender_request_budget(0) == 4  # a card without documents
     assert tender_request_budget(4) == 8  # the most frequent case (63 cards)
-    assert tender_request_budget(12) == 16  # the ceiling of the files
-    assert tender_request_budget(99) == 16  # above the ceiling the budget does not grow
+    assert tender_request_budget(12) == 16  # the former cap is now an ordinary case
+    assert tender_request_budget(30) == 34  # the new file cap (21.10.2026)
+    assert tender_request_budget(31) == 34  # the 31st file does not exceed the budget
+    assert tender_request_budget(99) == 34  # above the ceiling the budget does not grow
 
 
 def test_check_tender_budget_silent_on_every_observed_shape() -> None:
@@ -191,6 +201,13 @@ def test_check_tender_budget_silent_on_every_observed_shape() -> None:
             4 + files
         )  # the fixed part by the fact of the log — exactly 4 for 168 of 168
         assert check_tender_budget("950123", total, files) is None, files
+
+
+def test_check_tender_budget_silent_at_new_file_cap() -> None:
+    """21.10.2026: file cap 30 → a card with 30 downloaded files costs 34
+    requests and does NOT exceed the budget; the 35th request is already an overrun."""
+    assert check_tender_budget("950123", 34, 30) is None
+    assert check_tender_budget("950123", 35, 30) is not None
 
 
 def test_check_tender_budget_catches_fifth_fixed_request() -> None:
@@ -206,11 +223,12 @@ def test_check_tender_budget_catches_fifth_fixed_request() -> None:
 
 
 def test_check_tender_budget_catches_retry_storm_over_file_cap() -> None:
-    """The second real form of the excess: the download inflated by retries beyond the ceiling of the files (13 GetDocument requests at the ceiling of 12)."""
-    text = check_tender_budget("950123", 17, 13)
+    """The second real form of overrun: downloading ballooned with retries beyond
+    the file cap (31 GetDocument requests with a cap of 30)."""
+    text = check_tender_budget("950123", 35, 31)
     assert text is not None
-    assert "17" in text
-    assert "16" in text  # the budget reached the ceiling 4 + 12
+    assert "35" in text
+    assert "34" in text  # the budget hit the 4 + 30 cap
 
 
 # --------------------------------------------------------------------------- #
@@ -261,7 +279,7 @@ def test_build_completeness_alerts_fires_above_threshold() -> None:
     alerts = build_completeness_alerts("jnportal", counts)
     # without a sum 24/51=47.1% < the threshold 65% — silent; deadline/description 78.4% > 20% — both shout.
     assert len(alerts) == 2
-    assert any("без дедлайна 40 из 51" in a for a in alerts)
+    assert any("без дедлайна — 40 из 51" in a for a in alerts)
     assert any("78.4%" in a for a in alerts)  # 40/51*100
 
 
@@ -279,6 +297,190 @@ def test_build_completeness_alerts_skips_tiny_sample() -> None:
     assert MIN_SAMPLE_FOR_COMPLETENESS_ALERT == 5
     counts = CompletenessCounts(total=1, no_amount=1, no_deadline=1, no_description=1)
     assert build_completeness_alerts("jnportal", counts) == []
+
+
+def _caps(**over: object) -> SourceCapabilities:
+    """Source declaration for the completeness alert (fields - as for the real adapter)."""
+    base: dict[str, object] = dict(
+        deadline="if_stated",
+        amount="if_stated",
+        notice_description=True,
+        documents_text=False,
+        cpv=False,
+        original_link=True,
+        awards=False,
+        card_language="bhs",
+        public_url="https://example.test",
+    )
+    base.update(over)
+    return SourceCapabilities(**base)  # type: ignore[arg-type]
+
+
+def test_cejn_like_no_description_declared_absent_is_silent() -> None:
+    """Fact 22.10.2026: cejn - 6 of 6 without a description (100%) EVERY day since 16.10.
+    The source does not give a description (notice_description=False) ⇒ the alert is noise, silence.
+    """
+    counts = CompletenessCounts(total=6, no_description=6)
+    alerts = build_completeness_alerts(
+        "cejn", counts, caps=_caps(notice_description=False)
+    )
+    assert alerts == []
+
+
+def test_declared_description_source_still_alerts() -> None:
+    """The same counter for a source which PROMISES a description (True) - there is an alert.
+    Contrast to the test above: the silence must depend on the declaration, not on the numbers.
+    """
+    counts = CompletenessCounts(total=6, no_description=6)
+    alerts = build_completeness_alerts(
+        "cejn", counts, caps=_caps(notice_description=True)
+    )
+    assert len(alerts) == 1
+    assert "без описания — 6 из 6 (100.0%)" in alerts[0]
+
+
+def test_description_from_documents_still_alerts() -> None:
+    """jnportal: the notice has no description (notice_description=False), but the description is
+    the text of the spec (documents_text=True). The absence of a description is a card defect ⇒ there is an alert.
+    """
+    counts = CompletenessCounts(total=51, no_description=40)
+    alerts = build_completeness_alerts(
+        "jnportal",
+        counts,
+        caps=_caps(notice_description=False, documents_text=True),
+    )
+    assert len(alerts) == 1
+    assert "без описания — 40 из 51 (78.4%)" in alerts[0]
+
+
+def _sample_counts(n_missing: int, total: int = 6) -> CompletenessCounts:
+    """Cycle: ``n_missing`` cards without a deadline, each with source_uid and title."""
+    counts = CompletenessCounts()
+    for i in range(total):
+        counts.add(
+            amount_original=1.0,
+            amount_eur=None,
+            deadline_at=None if i < n_missing else "2026-11-01",
+            description="текст",
+            source_uid=f"1245{50 + i}",
+            title=f"Тендер номер {i} " + "x" * 60,
+        )
+    return counts
+
+
+def test_completeness_counts_collect_capped_samples_of_missing_only() -> None:
+    """Examples - only cards with an empty field, no more than COMPLETENESS_SAMPLE_MAX."""
+    from src.workers.flow_observability import COMPLETENESS_SAMPLE_MAX
+
+    counts = _sample_counts(n_missing=6, total=8)
+    assert COMPLETENESS_SAMPLE_MAX == 5
+    assert [uid for uid, _ in counts.samples["deadline"]] == [
+        "124550",
+        "124551",
+        "124552",
+        "124553",
+        "124554",
+    ]
+    assert "description" not in counts.samples  # description filled in for all
+
+
+def test_alert_names_source_period_samples_and_next_action() -> None:
+    """owner 22.10: the source with its name and key, n of N per cycle, the share for the day next to it,
+    examples uid + link to our card + title ≤50, one action."""
+    from src.workers.flow_observability import CompletenessFacts
+
+    counts = _sample_counts(n_missing=3, total=6)
+    facts = CompletenessFacts(
+        day_total=59,
+        day_no_deadline=8,
+        uuid_by_uid={"124550": "11111111-2222-3333-4444-555555555555"},
+        sent_by_uid={"124550": 2},
+        sent_source_24h=40,
+    )
+    alerts = build_completeness_alerts(
+        "cejn",
+        counts,
+        caps=_caps(deadline="if_stated", public_url="https://src-cejn.example.invalid"),
+        source_name="CEJN Crna Gora",
+        facts=facts,
+        cabinet_base_url="https://nab.rs",
+    )
+    assert len(alerts) == 1
+    text = alerts[0]
+    assert "TenderSRB · CEJN Crna Gora [cejn]" in text
+    assert "без дедлайна — 3 из 6 (50.0%) за цикл (проход) > порога 20.0%" in text
+    assert "За сутки (с 00:00 Белграда, тендеров 59): 8 из 59 (13.6%)" in text
+    assert "• 124550 · " in text
+    assert "https://nab.rs/tender/11111111-2222-3333-4444-555555555555" in text
+    assert "Действие: сверить с источником: https://src-cejn.example.invalid" in text
+    for line in text.splitlines():
+        if line.startswith("• "):
+            title = line.split(" · ", 1)[1].split(" → ", 1)[0]
+            assert len(title) <= 50
+
+
+def test_pustyshka_claim_only_when_examples_were_sent() -> None:
+    """Hard field (jnportal-like): "empty" - ONLY if notifications for the examples went out
+    within 24 h. Zero sends - "did not go out", without concluding "the client does not see it"
+    (there are no delivery rows in the facts → honestly "routing has not run yet")."""
+    counts = _sample_counts(n_missing=6, total=6)
+    base = dict(caps=_caps(deadline=True))
+    sent = CompletenessFacts(uuid_by_uid={"124550": "u"}, sent_by_uid={"124550": 1})
+    not_sent = CompletenessFacts(uuid_by_uid={"124550": "u"}, sent_by_uid={})
+    text_sent = build_completeness_alerts("x", counts, facts=sent, **base)[0]
+    text_not = build_completeness_alerts("x", counts, facts=not_sent, **base)[0]
+    assert "карточки уходят клиенту пустышкой" in text_sent
+    assert "пустышкой" not in text_not
+    assert "Уведомление: за 24 ч не ушло ни по одному примеру." in text_not
+    assert "клиент их пока не видит" not in text_not
+
+
+def test_if_stated_never_claims_empty_card_even_when_sent() -> None:
+    """if_stated - the norm of the platform: even with sends the text is not "empty"."""
+    counts = _sample_counts(n_missing=6, total=6)
+    facts = CompletenessFacts(uuid_by_uid={"124550": "u"}, sent_by_uid={"124550": 3})
+    text = build_completeness_alerts(
+        "x", counts, caps=_caps(deadline="if_stated"), facts=facts
+    )[0]
+    assert "пустышкой" not in text
+    assert "Источник указывает это поле не всегда." in text
+
+
+def test_alert_without_facts_says_so_and_keeps_numbers() -> None:
+    """A failure to read the facts: the alert goes out (contract), with a marker and numbers."""
+    counts = _sample_counts(n_missing=6, total=6)
+    text = build_completeness_alerts("x", counts, caps=_caps(deadline=True))[0]
+    assert "без дедлайна — 6 из 6 (100.0%)" in text
+    assert "факты из БД недоступны" in text
+
+
+def test_registry_caps_used_when_not_passed() -> None:
+    """Without an explicit caps - the declaration from the registry (cejn: description "if stated" ⇒ an alert with a marker)."""
+    counts = CompletenessCounts(total=6, no_description=6)
+    alerts = build_completeness_alerts("cejn", counts)
+    assert len(alerts) == 1
+    assert "Источник указывает это поле не всегда." in alerts[0]
+
+
+def test_absent_deadline_declared_is_silent() -> None:
+    """The source does not give the deadline (deadline=False) - there is no deadline alert even at 100%."""
+    counts = CompletenessCounts(total=6, no_deadline=6)
+    assert build_completeness_alerts("x", counts, caps=_caps(deadline=False)) == []
+
+
+def test_absent_amount_declared_is_silent() -> None:
+    """The source does not give the amount (amount='never') - there is no amount alert."""
+    counts = CompletenessCounts(total=6, no_amount=6)
+    assert build_completeness_alerts("x", counts, caps=_caps(amount="never")) == []
+
+
+def test_if_stated_deadline_alerts_without_empty_card_claim() -> None:
+    """if_stated: the same threshold, but the text without "empty" and with the marker "not always"."""
+    counts = CompletenessCounts(total=6, no_deadline=3)  # 50% > 20%
+    alerts = build_completeness_alerts("x", counts, caps=_caps(deadline="if_stated"))
+    assert len(alerts) == 1
+    assert "Источник указывает это поле не всегда." in alerts[0]
+    assert "пустышкой" not in alerts[0]
 
 
 # --------------------------------------------------------------------------- #

@@ -18,7 +18,8 @@
     <span>{{ t.features[cell.key] }}</span>
     {% if cell.kind == "limit" and cell.on %}
     <span class="feat-limit">
-      {%- if cell.limit is none -%}{{ t.unlimited }}
+      {%- if cell.key == "archive" -%}{{ t.archive_all if cell.limit is none else t.archive_months.format(n=cell.limit) }}
+      {%- elif cell.limit is none -%}{{ t.unlimited }}
       {%- elif cell.key in ["ai_match", "ai_deep", "bid", "checklist", "draft"] -%}{{ cell.limit }} {{ t.per_month }}
       {%- else -%}{{ cell.limit }}
       {%- endif -%}
@@ -136,6 +137,19 @@
     </div>
   </div>
 
+  {# Add-on "Archive and analytics" (owner 22.10): for Free/Pro, the whole archive + analytics.
+     Price - "on request" (payment is not set up, the plans are the showcase). #}
+  <div class="mt-6 rounded-lg border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" data-plan-addon="archive">
+    <div class="flex-1">
+      <div class="font-semibold text-slate-900">{{ t.addon_archive.name }}</div>
+      <p class="text-slate-500 text-sm mt-0.5">{{ t.addon_archive.desc }}</p>
+    </div>
+    <div class="flex-none">
+      <div class="text-lg font-semibold text-slate-900 mb-2">{{ t.on_request }}</div>
+      <a href="/kontakt" class="inline-block rounded-lg border border-slate-900 text-slate-900 px-4 py-2.5 text-sm font-medium hover:bg-slate-50">{{ t.cta_contact }}</a>
+    </div>
+  </div>
+
   <p class="mt-4 text-center text-xs text-slate-500">{{ t.all_plans_note }}</p>
   {% if t.delivery_cap_note and delivery_daily_cap() > 0 %}<p class="mt-1 text-center text-xs text-slate-500">{{ t.delivery_cap_note }}</p>{% endif %}
   <p class="mt-1 text-center text-xs text-slate-500">{{ t.no_contract }}</p>
@@ -145,7 +159,8 @@
 {% macro comp_cell(cell) %}
   {% if cell.kind == "limit" and cell.on %}
   <span class="font-medium text-slate-900">
-    {%- if cell.limit is none -%}{{ t.unlimited }}
+    {%- if cell.key == "archive" -%}{{ t.archive_all if cell.limit is none else t.archive_months.format(n=cell.limit) }}
+    {%- elif cell.limit is none -%}{{ t.unlimited }}
     {%- elif cell.key in ["ai_match", "ai_deep", "bid", "checklist", "draft"] -%}{{ cell.limit }} {{ t.per_month }}
     {%- else -%}{{ cell.limit }}
     {%- endif -%}
@@ -185,6 +200,7 @@
     </table>
   </div>
   <p class="mt-3 text-xs text-slate-500">{{ t.comparison_note }}</p>
+  <p class="mt-1 text-xs text-slate-500" data-archive-note>{{ t.archive_note }}</p>
   <p class="mt-1 text-xs text-slate-500">{{ t.trial_ai_note }}</p>
   <p class="mt-1 text-xs text-slate-500">{{ t.trial_reports_note }}</p>
 </section>

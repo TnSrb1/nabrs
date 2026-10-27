@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
@@ -38,20 +39,34 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _belgrade_noon(days: int) -> datetime:
+    """Noon in Belgrade via ``days`` calendar days (negative - back).
+
+    Not ``now() + timedelta(days=N)``: 24 hours by the clock are not equal to a calendar day at the
+    CEST→CET transition (25.10.2026) - if the run starts before 01:00 UTC, a deadline "+5 days"
+    gives 4 calendar days. Noon is not shifted by the transition and does not depend on the start-up hour.
+    """
+    today = _now().astimezone(ZoneInfo("Europe/Belgrade")).date()
+    return datetime.combine(
+        today + timedelta(days=days), time(12), tzinfo=ZoneInfo("Europe/Belgrade")
+    )
+
+
 def test_days_left_none_returns_none():
     assert templating._days_left(None) is None
 
 
-def test_days_left_far_future_counts_calendar_days():
-    # The rule is calendar dates in Belgrade time (tests/api/test_days_left_calendar.py
-    # with a frozen “now”); here — only the order of magnitude without binding to the hour
-    # of the launch: +5 days by the clock = exactly 5 calendar dates ahead.
-    assert templating._days_left(_now() + timedelta(days=5)) == 5
+def test_days_left_far_future_counts_calendar_days(freeze_feed_clock):
+    # "Now" is frozen: without this _belgrade_noon takes the date in one call, and
+    # _days_left - in another, and between them Belgrade midnight gives 4 instead of 5.
+    freeze_feed_clock(datetime(2026, 10, 23, 12, tzinfo=timezone.utc))
+    noon_28_oct = datetime(2026, 10, 28, 12, tzinfo=ZoneInfo("Europe/Belgrade"))
+    assert templating._days_left(noon_28_oct) == 5
 
 
 def test_days_left_past_is_negative():
     # A passed deadline → a negative number of days (the deadline has expired).
-    assert templating._days_left(_now() - timedelta(days=3)) == -3
+    assert templating._days_left(_belgrade_noon(-3)) == -3
 
 
 def test_days_left_just_passed_is_negative():

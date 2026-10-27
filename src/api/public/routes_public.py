@@ -38,6 +38,7 @@ from src.api.public import geo_cache
 from src.api.public.home_ai_example import HOME_AI_EXAMPLE
 from src.api.public.sources_page import SourceCard, get_source_cards
 from src.api.public import stats_page
+from src.api.public.ai_limits import fill_ai_limits
 from src.api.public.trial_text import fill_trial
 from src.api.static_assets import static_url
 from src.api.public.sources_view import (
@@ -212,7 +213,7 @@ async def landing(
             **ctx,
             "t": fill_trial(
                 fill_sources(
-                    LANDING[ctx["lang"]],
+                    fill_ai_limits(LANDING[ctx["lang"]]),
                     sources_view.names,
                     sources_view.placeholders(ctx["lang"]),
                 ),
@@ -271,7 +272,7 @@ async def help_center(
             **ctx,
             "t": fill_trial(
                 fill_sources(
-                    HELP[ctx["lang"]],
+                    fill_ai_limits(HELP[ctx["lang"]]),
                     sources_view.names,
                     sources_view.placeholders(ctx["lang"]),
                 ),

@@ -2,7 +2,7 @@
 
 How this product is built: two kinds of AI agent and one human owner, with every hand-off checked by a command
 that can be repeated. This describes roles and rules, not a particular vendor, plan or machine.
-Numbers are the values in the repository on **20 October 2026**.
+Numbers are the values in the repository as of **October 2026**.
 
 <img src="assets/agentic-delivery-animated.svg" alt="Animated agentic delivery: value check, brief, isolated worktree, mutation check, draft pull request, independent gate, second-agent review, merge, automatic rollout, production check and knowledge layers" width="100%">
 
@@ -55,7 +55,7 @@ Observations are kept in layers (`docs/MEMORY_LAYERS.md` in the private reposito
 | L0 raw | run transcripts, command output, screenshots | a fact is **verified** and the way to verify it is written down |
 | L1 fact | one verified fact with a date | it repeated twice, or one failure would be costly (money, delivery, auth, data loss) |
 | L2 procedure | steps with a check at each step (a runbook section or a skill) | its violation already caused a production defect, or it breaks isolation of tenants or money |
-| L3 invariant | a rule that is never broken: **ban, reason, how to check** | — |
+| L3 invariant | a rule that is never broken: **ban, reason, how to check** | none, top layer |
 
 The difference from "remember what comes up often" is deliberate: frequency produces phantom tasks, proof does not.
 Row-level security with `FORCE` is an example of an L3 invariant that came from a real defect: `ENABLE` alone does not apply to the table owner, so the check reads the catalog (`relforcerowsecurity`) instead of trusting behaviour.

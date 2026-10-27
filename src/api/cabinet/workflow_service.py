@@ -215,6 +215,7 @@ _PROFILE_RESOLVE_SQL = """(
                JOIN profiles p ON p.id = o.profile_id
                WHERE o.tender_id = t.id
                  AND p.tenant_id = CAST(:tid AS uuid)
+                 AND p.deleted_at IS NULL
                ORDER BY o.sent_at DESC NULLS LAST, o.id DESC
                LIMIT 1
            )"""
@@ -692,6 +693,18 @@ async def get_tender_state(db, *, tenant_id: str, tender_id: str) -> TenderState
         folder_ids=frozenset(r.folder_id for r in folder_rows),
         status=status or "new",
     )
+
+
+async def get_tender_actions_context(db, *, tenant_id: str, tender_id: str) -> dict:
+    """Context of the partial ``_tender_actions.html``: the tender state + folders.
+
+    One assembly place for the cabinet card, the POST responses of the workflow routes and the public
+    card ``/tender/{id}`` of a logged-in user - otherwise three copies would drift apart. Tender-
+    centric: ``profile_id`` is not needed, the tenant comes from the session (RLS inside the service).
+    """
+    state = await get_tender_state(db, tenant_id=tenant_id, tender_id=tender_id)
+    folders = await list_folders(db, tenant_id)
+    return {"tender_id": tender_id, "state": state, "folders": folders}
 
 
 async def load_feed_state(db, tenant_id: str) -> FeedState:

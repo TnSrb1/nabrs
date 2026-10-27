@@ -158,7 +158,7 @@
     <rect x="115" y="675" width="270" height="78" rx="5" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>
     <text x="125" y="695" class="step-ttl">Worker: downloading the tender PDF</text>
     <text x="125" y="713" class="step-sub">downloads from jnportal documents</text>
-    <text x="125" y="728" class="step-sub">if not PDF/Word — Tesseract OCR</text>
+    <text x="125" y="728" class="step-sub">if not PDF/Word: Tesseract OCR</text>
     <text x="125" y="743" class="step-sub">extract the text</text>
   </g>
   <line x1="385" y1="714" x2="425" y2="714" class="ln" marker-end="url(#ar)"/>

@@ -30,6 +30,11 @@
      long, the behavior is uniform. The stickiness of the header is given by .site-header from
      app.css; a separate markup for it is not needed. #}
   <script src="{{ static_url('js/scroll_nav.js') }}" integrity="sha384-6go7ejTmYNuDDnZ0c8BKXaPsfXodJY0EByN24bCvPZ5+4RW/y+aUo5bCd0v8uLaG" crossorigin="anonymous" defer></script>
+  {# htmx - only for a logged-in user: the block of card actions (_tender_actions.html)
+     sends hx-post. The anonymous showcase does not need htmx and does not load it. The same file and SRI as in base.html. #}
+  {% if authed %}
+  <script src="{{ static_url('js/htmx.min.js') }}" integrity="sha384-ujb1lZYygJmzgSwoxRggbCHcjc0rB2XoQrxeTUQyRjrOnlCoYta87iKBWq3EsdM2" crossorigin="anonymous"></script>
+  {% endif %}
 </head>
 <body class="bg-white text-slate-800">
   {# The skip-link (a11y): the first focusable element, it leads to the content past the header.

@@ -4,7 +4,7 @@
 
 # TenderSRB
 
-**Serbian public tenders, filtered for you — with an AI that tells you whether to bid.**
+**Serbian public tenders, filtered for you. An AI tells you whether to bid.**
 
 [![CI](https://github.com/TnSrb1/nabrs/actions/workflows/ci.yml/badge.svg)](https://github.com/TnSrb1/nabrs/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.12-1f3760?style=flat-square)](pyproject.toml)
@@ -31,9 +31,9 @@ What is intentionally **not** published:
 - **Connectors to procurement portals.** Only the adapter contract (`src/parsers/base.py`, `capabilities.py`, `guards.py`, `registry.py`) and a demo adapter (`src/parsers/example/`) are included. The adapter code that talks to the live portals stays private.
 - Deployment scripts (`deploy/`), server runbooks, operational state and internal working notes. The Dockerfile and `infra/config.yaml` are published.
 
-Everything else — the web app, the Telegram bot, the workers, the database layer, the migrations and most of the tests — is the code that runs in production.
+Everything else (the web app, the Telegram bot, the workers, the database layer, the migrations and most of the tests) is the code that runs in production.
 
-> **Language note:** the product interface, the tender data and the AI prompts are in Serbian and Russian on purpose, because they serve Serbian buyers and suppliers. Developer-facing text — code comments, docstrings, log and exception messages, CLI help and documentation — is in English.
+> **Language note:** the product interface, the tender data and the AI prompts are in Serbian and Russian on purpose, because they serve Serbian buyers and suppliers. Developer-facing text (code comments, docstrings, log and exception messages, CLI help and documentation) is in English.
 
 ## Screenshots
 
@@ -55,13 +55,14 @@ Everything else — the web app, the Telegram bot, the workers, the database lay
 
 - **Collects tenders** from Serbian public procurement portals and TED notices for the Western Balkans, normalised into one schema. Eight sources are enabled and seven have delivered data (see [Numbers](#numbers)); the rest of the registered adapters are switched off until enabled in the `sources` table.
 - **Matches** every notice against each subscriber's templates: keywords (with Serbian Latin/Cyrillic folding and stemming), CPV codes, regions, budget and sources.
-- **Explains with AI** — a relevance verdict, a deep analysis of the technical specification, a "bid or not" assessment and a document checklist. Usage is metered per plan.
-- **Reads every document format** — `.pdf`, `.doc`, `.docx`, `.odt`, `.rtf`, `.xls`, `.xlsx`, `.txt` and `.zip` archives are turned into text; scanned files are marked, not silently skipped. Long documentation can be analysed step by step, with every requirement backed by an exact quote that a checker has found in the source. That mode is behind a feature flag and is off in production as of 20 October 2026. See [AI pipeline](docs/AI_PIPELINE.md).
+- **Explains with AI**: a relevance verdict, a deep analysis of the technical specification, a "bid or not" assessment and a document checklist. Usage is metered per plan.
+- **Reads every document format**: `.pdf`, `.doc`, `.docx`, `.odt`, `.rtf`, `.xls`, `.xlsx`, `.txt` and `.zip` archives are turned into text; scanned files are marked, not silently skipped. Long documentation can be analysed step by step, with every requirement backed by an exact quote that a checker has found in the source. That mode is behind a feature flag with a per-tenant override set by an operator, and is off in production as of 22 October 2026. See [AI pipeline](docs/AI_PIPELINE.md).
 - **Delivers** to Telegram ([@nabrs_bot](https://t.me/nabrs_bot)) and email, with deadline reminders, award notifications and a "tender changed" message (new deadline, amount or documents) to subscribers who already received the tender, at most once a day per tender.
-- **Web cabinet** — a feed with sorting and filters, a template wizard built from ready-made packages, an account hub (plan, channels, templates) and a dashboard whose tabs switch without a page reload.
-- **Public catalogue** — tenders by CPV category and a CPV code directory, indexed for search engines.
-- **Procurement plans** (buyers' intentions before a tender exists) — collection is implemented behind a feature flag that is **off**; no plan data is collected or shown yet.
-- **Three interface languages** — Serbian (Latin, default), Russian and English.
+- **Web cabinet**: a feed with sorting and filters, a template wizard built from ready-made packages, an account hub (plan, channels, templates) and a dashboard whose tabs switch without a page reload.
+- **Public catalogue**: tenders by CPV category and a CPV code directory, indexed for search engines. Search accepts a source tender number as well as words: a long number that matches exactly one tender opens its card, an ambiguous or short one (a year) falls back to the list.
+- **Honest AI limits**: the public help page states what the AI reads (up to 30 files and 300,000 characters per tender, which formats, which sources) and the home page shows the quick and deep analysis allowances per plan separately. Both are filled from the code constants, and a test pins the literals, so the page cannot drift from the limits.
+- **Procurement plans** (buyers' intentions before a tender exists): collection is implemented behind a feature flag that is **off**; no plan data is collected or shown yet.
+- **Three interface languages**: Serbian (Latin, default), Russian and English.
 
 ## Architecture
 
@@ -120,15 +121,15 @@ Every stage is a standalone worker process. Stages communicate through PostgreSQ
 
 ## Numbers
 
-As of 20 October 2026.
+As of October 2026.
 
 | Metric | Value |
 |---|---|
-| Tenders processed | 60,539 |
-| Notifications delivered | 28,745 |
+| Tenders processed | 60,000+ |
+| Notifications delivered | 25,000+ |
 | Sources | 8 enabled, 7 with data (jnportal, bih_enabavke, cejn, nis, ted_balkan, worldbank, cfcu); the eighth has produced no tenders yet |
-| Automated tests | 7,718 collected (private repository; this snapshot runs a subset, see [Running the tests](#running-the-tests)) |
-| Database migrations | 58 (head `0058`) |
+| Automated tests | about 8,000 (private repository; this snapshot runs a subset, see [Running the tests](#running-the-tests)) |
+| Database migrations | 60 (head `0060`) |
 | Architecture decision records | 27 (in [`docs/DECISIONS.md`](docs/DECISIONS.md); 7 more are withheld because they contain operational or connector detail) |
 
 ## Repository layout
@@ -137,7 +138,7 @@ As of 20 October 2026.
 src/
   api/        FastAPI app: public site, cabinet, admin, auth, templates, static
   bots/       Telegram bot (aiogram)
-  workers/    ingest, routing, ai, delivery, reminders, reports — one process each
+  workers/    ingest, routing, ai, delivery, reminders, reports (one process each)
   parsers/    source adapter contract, registry and a demo adapter (example/)
   ai/         Claude client, prompts, tier limits
   billing/    payment gateways (Stripe, Paddle)
@@ -184,7 +185,7 @@ Tests that need the unpublished connectors, deployment files or operational data
 
 - **This is a snapshot, not a project you can run end to end.** The portal connectors, deployment files, server runbooks and operational state are not here; without the connectors there is no live data, and tests that need them are skipped.
 - **Not every figure is reproducible from this repository.** The tender and delivery counts in [Numbers](#numbers) come from the production database.
-- **Billing is implemented but not live**, and the stepwise document analysis is behind a feature flag that is off in production.
+- **Billing is implemented but not live**, and the stepwise document analysis is behind a feature flag that is off in production, with no per-tenant override set.
 - **The agents got things wrong, and the process exists because of it.** Three kinds of mistake that shaped the rules:
   - a test run narrowed to the changed files was green while the full gate was red, and a commit went out on top of failing tests;
   - a docstring claimed the bot connected as the table owner, so the code was written against a database role that was not the real one, and operator buttons failed until the claim was checked against the running system;
@@ -199,4 +200,4 @@ Tests that need the unpublished connectors, deployment files or operational data
 
 ## License
 
-Proprietary. Copyright © 2026 TenderSRB. All rights reserved — see [LICENSE](LICENSE). This repository is published for reading and evaluation; no license is granted to use or redistribute its contents.
+Proprietary. Copyright © 2026 TenderSRB. All rights reserved; see [LICENSE](LICENSE). This repository is published for reading and evaluation; no license is granted to use or redistribute its contents.

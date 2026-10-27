@@ -162,9 +162,11 @@ def test_summary_text_contains_all_four_indicators():
     assert "без суммы 69 (39.9%" in text
     assert "3) Документов потеряно молча (429 без ретрая): 14." in text
     assert "5) Приток за 24ч: 173 тендеров." in text
+    # The cap 16 is the jnportal number; the summary no longer prints it and writes
+    # the source of the most expensive card instead (test_flow_budget_per_source.py).
     assert (
         "Бюджет запросов на карточку: превышений 2, самая дорогая карточка 16 "
-        "запр. (потолок 16)." in text
+        "запр." in text
     )
 
 
@@ -176,7 +178,7 @@ def test_summary_text_budget_line_literal_when_cards_present():
     )
     assert (
         "Бюджет запросов на карточку: превышений 0, самая дорогая карточка 9 "
-        "запр. (потолок 16)." in text
+        "запр." in text
     )
 
 

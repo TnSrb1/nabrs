@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 from typing import Any, Mapping, Sequence
 
+from src.ai.coverage import coverage_line
 from src.ai.schemas import REQUIREMENT_KINDS
 from src.bots.i18n import bot_t
 
@@ -18,6 +19,14 @@ BOT_REQUIREMENTS_LIMIT = 10
 
 # Priority of "main": deadlines and security/eligibility matter more than the rest.
 _PRIORITY = {kind: i for i, kind in enumerate(REQUIREMENT_KINDS)}
+
+
+def render_coverage(output: Mapping[str, Any], locale: str | None) -> str | None:
+    """The coverage line "Read K of M files…" or ``None`` (there is no coverage in the output)."""
+    line = coverage_line(
+        output.get("coverage"), lambda key: bot_t(locale, "da_cov_" + key)
+    )
+    return f"📎 <i>{html.escape(line)}</i>" if line else None
 
 
 def render_requirements(output: Mapping[str, Any], locale: str | None) -> str | None:

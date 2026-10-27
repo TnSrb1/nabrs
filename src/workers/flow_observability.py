@@ -45,6 +45,15 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import text
+
+from src.api.cabinet.feed_service import FEED_VISIBLE_STATUSES
+from src.api.public.portal_filters import PortalFilters
+from src.api.repo import _portal_where
+from src.parsers.capabilities import SourceCapabilities, capabilities_by_key
+
+_MAX_FILES = 30  # snapshot: the jnportal connector constant is not published
+
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- #
@@ -69,6 +78,20 @@ _ENDPOINT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # would fall into the same bucket and stop being counted as the cost of the card.
     ("oglasi-svi", re.compile(r"/oglasi-svi")),
     ("fx-rate", re.compile(r"kurs\.resenje\.org")),
+    # The other sources (measured 21.10.2026, TESTING_card-budget-per-source.md,
+    # section 3). The names are for the 429 breakdown and for subtracting list pages from
+    # the card price (SOURCE_BUDGETS.pass_endpoints). A request not listed here
+    # counts as the card PRICE — this is intentional: we do not hide the unknown.
+    ("robots", re.compile(r"/robots\.txt")),
+    ("ejn-list", re.compile(r"Announcement/Search")),
+    ("ejn-card", re.compile(r"docs\.ejn\.gov\.ba/Procurement/")),
+    ("cejn-card", re.compile(r"caDocuments/getTender(ById|Value|Rounds)")),
+    ("cejn-list", re.compile(r"GetTenders")),
+    ("nis-card", re.compile(r"/site/nabavke/detailsmodal/")),
+    ("nis-list", re.compile(r"tenderi\.nis\.rs/(otvoreni-tenderi|kvalifikacije)")),
+    ("wb-list", re.compile(r"procnotices")),
+    ("ted-list", re.compile(r"notices/search")),
+    ("cfcu-list", re.compile(r"cfcu\.gov\.rs/graphql")),
 )
 
 # Requests belonging to NO card: they are made PER PASS (the token,
@@ -132,7 +155,11 @@ class RequestCounterHandler(logging.Handler):
     @property
     def pass_scoped(self) -> int:
         """The requests of the pass/page (not the card’s price) — see ``PASS_SCOPED_ENDPOINTS``."""
-        return sum(self.by_endpoint[name] for name in PASS_SCOPED_ENDPOINTS)
+        return self.pass_scoped_for(PASS_SCOPED_ENDPOINTS)
+
+    def pass_scoped_for(self, endpoints: frozenset[str]) -> int:
+        """The same, but for the endpoint set of a specific source (``SOURCE_BUDGETS``)."""
+        return sum(self.by_endpoint[name] for name in endpoints)
 
     @property
     def documents(self) -> int:
@@ -242,44 +269,114 @@ def build_rate_pass_log(source_key: str, stats: PassRequestStats) -> str:
 #     losing a field (analysis — REPORT_ingest_flow.md, step 2);
 #   * a VARIABLE part — exactly one GetDocument.ashx PER FILE; the observed
 #     distribution of the number of files: 0→5, 1→14, 2→4, 3→10, 4→63, 5→34, 6→10,
-#     7→1, 8→3, 9→6, 10→2, 12→16 cards. The ceiling of 12 is
-#     `documents_fetch._MAX_FILES`, and not a chance of the sample.
+#     7→1, 8→3, 9→6, 10→2, 12→16 cards. The cap (30 since 21.10.2026, was 12)
+#     is `documents_fetch._MAX_FILES`, not an accident of the sample.
 #
 # Hence the budget: 4 per card + 1 for each downloaded file, but not more than
 # the file ceiling. Such a budget is SILENT on all 168 cards of the fact and shouts on
 # what it was set up for: on the FIFTH fixed request (a new enrichment, added by the next PR)
 # and on a retry that inflates the download beyond the ceiling.
 TENDER_FIXED_REQUEST_BUDGET = 4
-# The ceiling of documentation files per card. A duplicate of `documents_fetch._MAX_FILES`
-# (the worker does not pull the constant from the parser); the divergence is caught by the guard test
-# test_documents_max_files_matches_parser.
-DOCUMENTS_MAX_FILES = 12
-# The absolute ceiling of the card’s price — for the docstrings and the summary: 4 + 12 = 16.
+# The cap on documentation files per card is ONE source of truth, the parser's
+# `documents_fetch._MAX_FILES` (21.10.2026: 12 → 30). There used to be a duplicate here and
+# an equality guard; the import removes the divergence instead of catching it.
+DOCUMENTS_MAX_FILES = _MAX_FILES
+# Absolute cap on the card price — for docstrings and the summary: 4 + 30 = 34.
 TENDER_REQUEST_CEILING = TENDER_FIXED_REQUEST_BUDGET + DOCUMENTS_MAX_FILES
 
 
-def tender_request_budget(document_requests: int) -> int:
+@dataclass(frozen=True)
+class SourceBudget:
+    """Request budget per card of ONE source (measured — TESTING_card-budget-per-source.md).
+
+    ``fixed`` — card requests without files. ``pass_endpoints`` — pass/list
+    endpoints that are subtracted from the card window (a list page
+    falls into the window of the next ``yield``). ``documents`` — whether the card downloads
+    files (``GetDocument.ashx``, +1 per file up to ``DOCUMENTS_MAX_FILES``).
+    """
+
+    fixed: int
+    pass_endpoints: frozenset[str]
+    documents: bool = False
+
+
+# robots.txt — one per pass; subtracted for every source.
+_PASS_COMMON = frozenset({"robots"})
+
+JNPORTAL_BUDGET = SourceBudget(
+    fixed=TENDER_FIXED_REQUEST_BUDGET,
+    pass_endpoints=PASS_SCOPED_ENDPOINTS,
+    documents=True,
+)
+
+# Source → budget. A source that is NOT in this table is NOT checked
+# (only budget_max in the summary): the jnportal budget does not fit it (measured
+# 21.10.2026 — a bih card is 1 request, a jnportal card is 4).
+SOURCE_BUDGETS: dict[str, SourceBudget] = {
+    "jnportal": JNPORTAL_BUDGET,
+    # 1 card request (docs.src-ejn.example.invalid/Procurement/<uuid>.html), 58 of 58.
+    "bih_enabavke": SourceBudget(1, frozenset({"ejn-list"}) | _PASS_COMMON),
+    # 3 card requests (getTenderById/Value/Rounds), 167 cards × 3.
+    "cejn": SourceBudget(3, frozenset({"cejn-list"}) | _PASS_COMMON),
+    # 1 detail GET + 1 not attributed to the pass: the card is requested BEFORE the
+    # relevance/property filter (nis/adapter.py:423, :451) and falls into the
+    # window of the NEXT processed card. Tolerance 2 — hence, not 1.
+    "nis": SourceBudget(2, frozenset({"nis-list"}) | _PASS_COMMON),
+    # A list item is the card — there is no separate request.
+    "worldbank": SourceBudget(0, frozenset({"wb-list"}) | _PASS_COMMON),
+    "ted_balkan": SourceBudget(0, frozenset({"ted-list"}) | _PASS_COMMON),
+    "cfcu": SourceBudget(0, frozenset({"cfcu-list"}) | _PASS_COMMON),
+}
+
+
+def source_budget(source_key: str) -> SourceBudget | None:
+    """The source budget or ``None`` — a source without a measurement is not checked."""
+    return SOURCE_BUDGETS.get(source_key)
+
+
+def pass_endpoints_for(source_key: str) -> frozenset[str]:
+    """Pass endpoints that are subtracted from this source's card window.
+
+    Without a measurement — the previous jnportal set plus robots: subtracting less is not allowed,
+    otherwise this source's budget_max would be inflated by the list page.
+    """
+    budget = source_budget(source_key)
+    if budget is None:
+        return PASS_SCOPED_ENDPOINTS | _PASS_COMMON
+    return budget.pass_endpoints
+
+
+def tender_request_budget(
+    document_requests: int, budget: SourceBudget = JNPORTAL_BUDGET
+) -> int:
     """The request budget for a card that downloaded ``document_requests`` files."""
+    if not budget.documents:
+        return budget.fixed
     capped = min(max(document_requests, 0), DOCUMENTS_MAX_FILES)
-    return TENDER_FIXED_REQUEST_BUDGET + capped
+    return budget.fixed + capped
 
 
 def check_tender_budget(
-    source_uid: str, request_count: int, document_requests: int = 0
+    source_uid: str,
+    request_count: int,
+    document_requests: int = 0,
+    *,
+    budget: SourceBudget = JNPORTAL_BUDGET,
 ) -> str | None:
-    """The text of the WARNING if the card ``source_uid`` cost more than the budget.
+    """WARNING text if the ``source_uid`` card cost more than the budget.
 
-    ``request_count`` — the price of the card ITSELF: the requests of the pass and of the list page
-    (``PASS_SCOPED_ENDPOINTS``) are already subtracted from it by the caller.
-    ``document_requests`` — how many of them went to downloading the files.
+    ``request_count`` — the price of the card ITSELF: the caller has already subtracted
+    the pass requests and list pages (``pass_endpoints_for``).
+    ``document_requests`` — how many of them went to downloading files.
+    ``budget`` — the source budget (jnportal by default, as before).
     """
-    budget = tender_request_budget(document_requests)
-    if request_count <= budget:
+    limit = tender_request_budget(document_requests, budget)
+    if request_count <= limit:
         return None
     return (
         f"ingest: карточка {source_uid} обошлась в {request_count} запросов "
-        f"(бюджет {budget} = {TENDER_FIXED_REQUEST_BUDGET} на карточку + "
-        f"{budget - TENDER_FIXED_REQUEST_BUDGET} документов)"
+        f"(бюджет {limit} = {budget.fixed} на карточку + "
+        f"{limit - budget.fixed} документов)"
     )
 
 
@@ -327,15 +424,28 @@ def amount_missing_threshold_pct() -> float:
     )
 
 
+#: How many example tenders (source_uid + title) we keep for each indicator.
+COMPLETENESS_SAMPLE_MAX = 5
+#: The title in the alert - no longer than this (the rest - "…").
+_SAMPLE_TITLE_MAX = 50
+#: Field → metric key in CompletenessCounts.samples.
+_COMPLETENESS_FIELDS = ("deadline", "description", "amount")
+
+
 @dataclass
 class CompletenessCounts:
-    """The counter of the enrichment completeness per pass (only the inserted/updated cards —
-    touched/skipped carry no new content, counting them would dilute the share)."""
+    """Enrichment completeness counter per pass (only the inserted/updated cards -
+    touched/skipped carry no new content, counting them would dilute the share).
+
+    ``samples`` - up to :data:`COMPLETENESS_SAMPLE_MAX` tenders PER INDICATOR, whose
+    field is empty: ``(source_uid, title)``. By them the alert names the specific
+    cards and checks whether they reached the client."""
 
     total: int = 0
     no_amount: int = 0
     no_deadline: int = 0
     no_description: int = 0
+    samples: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
     def add(
         self,
@@ -344,14 +454,24 @@ class CompletenessCounts:
         amount_eur: Any,
         deadline_at: Any,
         description: str | None,
+        source_uid: str | None = None,
+        title: str | None = None,
     ) -> None:
         self.total += 1
         if amount_original is None and amount_eur is None:
             self.no_amount += 1
+            self._sample("amount", source_uid, title)
         if deadline_at is None:
             self.no_deadline += 1
+            self._sample("deadline", source_uid, title)
         if not description:
             self.no_description += 1
+            self._sample("description", source_uid, title)
+
+    def _sample(self, metric: str, source_uid: str | None, title: str | None) -> None:
+        bucket = self.samples.setdefault(metric, [])
+        if source_uid and len(bucket) < COMPLETENESS_SAMPLE_MAX:
+            bucket.append((source_uid, title or ""))
 
     @property
     def pct_amount(self) -> float:
@@ -366,32 +486,349 @@ class CompletenessCounts:
         return round(100.0 * self.no_description / self.total, 1) if self.total else 0.0
 
 
-def build_completeness_alerts(source_key: str, counts: CompletenessCounts) -> list[str]:
-    """The threshold alerts of completeness (Indicator 2) — one text per metric,
-    with the figures (value/threshold/sample). An empty sample, or a sample smaller than
-    :data:`MIN_SAMPLE_FOR_COMPLETENESS_ALERT` — no alerts (too noisy).
+@dataclass
+class CompletenessFacts:
+    """Facts from the DB for the completeness alert - read AFTER the pass, read-only.
+
+    ``day_*`` - tenders first seen today (Belgrade time), by the same
+    emptiness criterion as the loop. ``uuid_by_uid`` - a link to our card
+    ``/tender/<uuid>``. ``sent_by_uid`` - notifications with status ``sent`` for 24 h
+    for each example: this is what "reached the client". ``sent_source_24h`` - the same
+    for the whole source (scale context).
+
+    Three visibility axes per example - SEPARATELY (the client sees not the same as what was sent):
+    ``public_by_uid`` - whether it passes the default public list (``_portal_where``
+    with ``PortalFilters()``: deadline > now() - a tender without a deadline does not pass);
+    ``public_all_by_uid`` - the same with the "all dates" filter (``actual=False``);
+    ``outbox_by_uid`` - ``delivery_outbox`` rows of any status (0 = routing has not built rows yet);
+    ``feed_by_uid`` - rows in a status that the cabinet feed shows (``FEED_VISIBLE_STATUSES``; ``failed``/``ai_rejected`` do not get into the feed).
+    """
+
+    day_total: int = 0
+    day_no_deadline: int = 0
+    day_no_description: int = 0
+    day_no_amount: int = 0
+    uuid_by_uid: dict[str, str] = field(default_factory=dict)
+    sent_by_uid: dict[str, int] = field(default_factory=dict)
+    public_by_uid: dict[str, bool] = field(default_factory=dict)
+    public_all_by_uid: dict[str, bool] = field(default_factory=dict)
+    outbox_by_uid: dict[str, int] = field(default_factory=dict)
+    feed_by_uid: dict[str, int] = field(default_factory=dict)
+    sent_source_24h: int = 0
+
+
+_DAY_STATS_SQL = text("""
+    SELECT count(*) AS total,
+           count(*) FILTER (WHERE deadline_at IS NULL) AS no_deadline,
+           count(*) FILTER (WHERE coalesce(description, '') = '') AS no_description,
+           count(*) FILTER (
+               WHERE amount_original IS NULL AND amount_eur IS NULL) AS no_amount
+    FROM tenders_normalized
+    WHERE source_key = :source_key
+      AND first_seen_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Belgrade')
+                            AT TIME ZONE 'Europe/Belgrade')
+    """)
+_SAMPLE_LINKS_SQL = text("""
+    SELECT id::text AS tender_id, source_uid
+    FROM tenders_normalized
+    WHERE source_key = :source_key
+      AND source_uid = ANY(CAST(:uids AS text[]))
+    """)
+_FEED_STATUS_IN = (
+    "o.status IN (" + ", ".join(f"'{s}'" for s in FEED_VISIBLE_STATUSES) + ")"
+)
+# The public list - the same predicate as /tenderi (``_portal_where``, not a copy of the literals):
+# by default ``actual=True`` (deadline > now()), the second figure - the "all dates" filter.
+_PUBLIC_DEFAULT_WHERE, _PUBLIC_DEFAULT_PARAMS = _portal_where(
+    PortalFilters(), cpv_division=None, region_code=None
+)
+_PUBLIC_ALL_WHERE, _PUBLIC_ALL_PARAMS = _portal_where(
+    PortalFilters(actual=False), cpv_division=None, region_code=None
+)
+_PUBLIC_PARAMS = {**_PUBLIC_DEFAULT_PARAMS, **_PUBLIC_ALL_PARAMS}
+# Three axes per example (separately, see CompletenessFacts): the public list -
+# above; the cabinet feed - the statuses the cabinet shows (``FEED_VISIBLE_STATUSES``);
+# "sent" - sent within 24 h. The predicates of the public list - in a subquery over one table
+# (column names without a prefix), otherwise they are ambiguous next to delivery_outbox.
+# LEFT JOIN: a tender without delivery rows also gets into the selection (zeros are a fact).
+_SAMPLE_DELIVERY_SQL = text(f"""
+    SELECT t.source_uid,
+           t.in_public,
+           t.in_public_all,
+           count(o.id) AS outbox,
+           count(o.id) FILTER (WHERE {_FEED_STATUS_IN}) AS feed,
+           count(o.id) FILTER (
+               WHERE o.status = 'sent' AND o.sent_at > now() - interval '24 hours'
+           ) AS sent
+    FROM (
+        SELECT id, source_uid,
+               ({_PUBLIC_DEFAULT_WHERE}) AS in_public,
+               ({_PUBLIC_ALL_WHERE}) AS in_public_all
+        FROM tenders_normalized
+        WHERE source_key = :source_key
+          AND source_uid = ANY(CAST(:uids AS text[]))
+    ) t
+    LEFT JOIN delivery_outbox o ON o.tender_id = t.id
+    GROUP BY t.source_uid, t.in_public, t.in_public_all
+    """)
+_SOURCE_SENT_SQL = text("""
+    SELECT count(*) AS sent
+    FROM delivery_outbox o
+    JOIN tenders_normalized t ON t.id = o.tender_id
+    WHERE t.source_key = :source_key
+      AND o.status = 'sent'
+      AND o.sent_at > now() - interval '24 hours'
+    """)
+
+
+async def load_completeness_facts(
+    session: Any, source_key: str, counts: CompletenessCounts
+) -> CompletenessFacts:
+    """Facts for the alert: the day, links to the examples, whether it reached the client. Read-only.
+
+    Called AFTER the pass; the exception is on the caller (contract: observation
+    does not break the pass, the alert goes out even without facts)."""
+    facts = CompletenessFacts()
+    day = (await session.execute(_DAY_STATS_SQL, {"source_key": source_key})).one()
+    facts.day_total = int(day.total or 0)
+    facts.day_no_deadline = int(day.no_deadline or 0)
+    facts.day_no_description = int(day.no_description or 0)
+    facts.day_no_amount = int(day.no_amount or 0)
+    uids = sorted({uid for pairs in counts.samples.values() for uid, _ in pairs})
+    if not uids:
+        facts.sent_source_24h = int(
+            (
+                await session.execute(_SOURCE_SENT_SQL, {"source_key": source_key})
+            ).scalar_one()
+        )
+        return facts
+    params = {"source_key": source_key, "uids": uids}
+    for row in (await session.execute(_SAMPLE_LINKS_SQL, params)).all():
+        facts.uuid_by_uid[row.source_uid] = row.tender_id
+    delivery_params = {**params, **_PUBLIC_PARAMS}
+    for row in (await session.execute(_SAMPLE_DELIVERY_SQL, delivery_params)).all():
+        facts.public_by_uid[row.source_uid] = bool(row.in_public)
+        facts.public_all_by_uid[row.source_uid] = bool(row.in_public_all)
+        facts.outbox_by_uid[row.source_uid] = int(row.outbox)
+        facts.feed_by_uid[row.source_uid] = int(row.feed)
+        if row.sent:
+            facts.sent_by_uid[row.source_uid] = int(row.sent)
+    facts.sent_source_24h = int(
+        (
+            await session.execute(_SOURCE_SENT_SQL, {"source_key": source_key})
+        ).scalar_one()
+    )
+    return facts
+
+
+def _short_title(title: str) -> str:
+    clean = " ".join((title or "").split())
+    if len(clean) <= _SAMPLE_TITLE_MAX:
+        return clean
+    return clean[: _SAMPLE_TITLE_MAX - 1].rstrip() + "…"
+
+
+def _client_lines(
+    facts: CompletenessFacts, uids: list[str], *, declared: bool | str
+) -> list[str]:
+    """Three facts about the examples - each on its own line and with its own wording.
+
+    The public list (by default and with "all dates"), the cabinet feed (statuses
+    ``FEED_VISIBLE_STATUSES``), the notification (``sent`` within 24 h, per tender). No delivery
+    rows - this is a conclusion from the query: routing did not get there OR there are no matches with profiles
+    (the alert is built right after the pass), and it does not mean "the client does not see it".
+    """
+    n = len(uids)
+    public_n = sum(1 for uid in uids if facts.public_by_uid.get(uid))
+    public_all_n = sum(1 for uid in uids if facts.public_all_by_uid.get(uid))
+    outbox_n = sum(1 for uid in uids if facts.outbox_by_uid.get(uid))
+    feed_n = sum(1 for uid in uids if facts.feed_by_uid.get(uid))
+    sent_tenders_n = sum(1 for uid in uids if facts.sent_by_uid.get(uid))
+    lines = [
+        f"Публичный список (Сербия): по умолчанию видно {public_n} из {n}; "
+        f"с фильтром „все даты“ — {public_all_n} из {n}."
+    ]
+    if outbox_n == 0:
+        lines.append(
+            "Лента кабинета: строк доставки нет (маршрутизация не дошла "
+            "или совпадений с профилями нет)."
+        )
+    elif feed_n == 0:
+        lines.append(
+            f"Лента кабинета: строки доставки есть у {outbox_n} из {n}, "
+            "но в ленту не попадают (failed/ai_rejected)."
+        )
+    else:
+        lines.append(f"Лента кабинета: видно {feed_n} из {n}.")
+    if not sent_tenders_n:
+        lines.append("Уведомление: за 24 ч не ушло ни по одному примеру.")
+    elif declared == "if_stated":
+        lines.append(f"Уведомление: за 24 ч ушло по {sent_tenders_n} из {n} тендерам.")
+    else:
+        lines.append(
+            f"Уведомление: за 24 ч ушло по {sent_tenders_n} из {n} тендерам "
+            "— карточки уходят клиенту пустышкой."
+        )
+    return lines
+
+
+def _completeness_alert(
+    *,
+    source_key: str,
+    source_name: str,
+    label: str,
+    metric: str,
+    counts: CompletenessCounts,
+    day: tuple[int, int] | None,
+    threshold: float,
+    declared: bool | str,
+    facts: CompletenessFacts | None,
+    cabinet_base_url: str,
+    public_url: str,
+) -> str:
+    """The completeness alert text: what, for which period, who and what the client sees, examples,
+    one action. ``declared`` - what the source PROMISES (``True`` / ``"if_stated"``).
+
+    We write "empty" ONLY if notifications for the examples really went out (a fact from
+    ``delivery_outbox`` for 24 h). Visibility - on three axes (see :func:`_client_lines`),
+    without concluding "the client does not see it" from the mere absence of ``sent``.
+    """
+    missing = {
+        "deadline": counts.no_deadline,
+        "description": counts.no_description,
+        "amount": counts.no_amount,
+    }[metric]
+    pct = {
+        "deadline": counts.pct_deadline,
+        "description": counts.pct_description,
+        "amount": counts.pct_amount,
+    }[metric]
+    lines = [
+        f"⚠️ TenderSRB · {source_name} [{source_key}]: {label} — {missing} из {counts.total} "
+        f"({pct}%) за цикл (проход) > порога {threshold}%."
+    ]
+    if day is not None:
+        day_n, day_total = day
+        day_pct = round(100.0 * day_n / day_total, 1) if day_total else 0.0
+        lines.append(
+            f"За сутки (с 00:00 Белграда, тендеров {day_total}): {day_n} из {day_total} "
+            f"({day_pct}%)."
+        )
+    examples = counts.samples.get(metric, [])
+    if facts is None:
+        lines.append("Клиент: факты из БД недоступны — сверить вручную.")
+    elif examples:
+        lines.extend(
+            _client_lines(facts, [uid for uid, _ in examples], declared=declared)
+        )
+    if declared == "if_stated":
+        lines.append("Источник указывает это поле не всегда.")
+    if examples:
+        lines.append("Тендеры:")
+        for uid, title in examples:
+            tender_id = facts.uuid_by_uid.get(uid) if facts else None
+            link = (
+                f"{cabinet_base_url}/tender/{tender_id}"
+                if tender_id
+                else "(карточка не найдена в БД)"
+            )
+            lines.append(f"• {uid} · {_short_title(title)} → {link}")
+    lines.append(f"Действие: сверить с источником: {public_url}")
+    return "\n".join(lines)
+
+
+def build_completeness_alerts(
+    source_key: str,
+    counts: CompletenessCounts,
+    caps: SourceCapabilities | None = None,
+    *,
+    source_name: str | None = None,
+    facts: CompletenessFacts | None = None,
+    cabinet_base_url: str = "https://nab.rs",
+) -> list[str]:
+    """Threshold completeness alerts (Indicator 2) - one text per metric,
+    with numbers (value/threshold/sample). An empty sample or a sample smaller than
+    :data:`MIN_SAMPLE_FOR_COMPLETENESS_ALERT` - no alerts (too noisy).
+
+    Accounting of the declared (``caps``, by default - the declaration from the adapter registry):
+    a field the source declares as absent is not alerted (noise
+    from the declaration, not from a card defect); ``if_stated`` - alerted by the same
+    threshold, but with honest wording. An unknown source - as before, all fields.
+
+    ``facts`` (see :func:`load_completeness_facts`) adds the date, examples with
+    links and the delivery fact; without them the alert still goes out, marked as such.
     """
     if counts.total < MIN_SAMPLE_FOR_COMPLETENESS_ALERT:
         return []
+    if caps is None:
+        caps = capabilities_by_key().get(source_key)
+    name = source_name or source_key
+    public_url = caps.public_url if caps is not None else ""
+    day_missing: dict[str, int] | None = None
+    if facts is not None and facts.day_total:
+        day_missing = {
+            "deadline": facts.day_no_deadline,
+            "description": facts.day_no_description,
+            "amount": facts.day_no_amount,
+        }
+    deadline_mode: bool | str = True if caps is None else caps.deadline
+    # The card description - from the notice OR from the tender documentation
+    # (jnportal: notice_description=False, but description = the text of the spec, documents_text
+    # =True). Declared absent only when there is neither one nor the other.
+    description_mode: bool | str = True
+    if caps is not None:
+        if caps.notice_description is False:
+            description_mode = bool(caps.documents_text)
+        else:
+            description_mode = caps.notice_description
+    amount_mode: bool | str = True
+    if caps is not None:
+        amount_flags: dict[str, bool | str] = {"never": False, "if_stated": "if_stated"}
+        amount_mode = amount_flags.get(caps.amount, True)
+    checks = (
+        (
+            "deadline",
+            "без дедлайна",
+            counts.pct_deadline,
+            deadline_missing_threshold_pct(),
+            deadline_mode,
+        ),
+        (
+            "description",
+            "без описания",
+            counts.pct_description,
+            description_missing_threshold_pct(),
+            description_mode,
+        ),
+        (
+            "amount",
+            "без суммы",
+            counts.pct_amount,
+            amount_missing_threshold_pct(),
+            amount_mode,
+        ),
+    )
     alerts: list[str] = []
-    deadline_th = deadline_missing_threshold_pct()
-    if counts.pct_deadline > deadline_th:
+    for metric, label, pct, threshold, declared in checks:
+        if declared is False or pct <= threshold:
+            continue
+        day = None
+        if day_missing and facts is not None:
+            day = (day_missing[metric], facts.day_total)
         alerts.append(
-            f"⚠️ TenderSRB ingest[{source_key}]: без дедлайна {counts.no_deadline} из "
-            f"{counts.total} ({counts.pct_deadline}%) > порога {deadline_th}% — карточки "
-            f"уходят клиенту пустышкой."
-        )
-    description_th = description_missing_threshold_pct()
-    if counts.pct_description > description_th:
-        alerts.append(
-            f"⚠️ TenderSRB ingest[{source_key}]: без описания {counts.no_description} из "
-            f"{counts.total} ({counts.pct_description}%) > порога {description_th}%."
-        )
-    amount_th = amount_missing_threshold_pct()
-    if counts.pct_amount > amount_th:
-        alerts.append(
-            f"⚠️ TenderSRB ingest[{source_key}]: без суммы {counts.no_amount} из "
-            f"{counts.total} ({counts.pct_amount}%) > порога {amount_th}%."
+            _completeness_alert(
+                source_key=source_key,
+                source_name=name,
+                label=label,
+                metric=metric,
+                counts=counts,
+                day=day,
+                threshold=threshold,
+                declared=declared,
+                facts=facts,
+                cabinet_base_url=cabinet_base_url,
+                public_url=public_url,
+            )
         )
     return alerts
 
@@ -425,6 +862,8 @@ def build_docs_lost_alert(source_key: str, count: int) -> str | None:
 _FLOW_TTL_SEC = (
     3 * 24 * 3600
 )  # 3 days — survives a restart, does not accumulate forever
+# Prefix of the daily HASH field: "budget_over:<source_key>" — overruns per source.
+_BUDGET_OVER_PREFIX = "budget_over:"
 
 
 class FlowMetricsStore:
@@ -459,6 +898,9 @@ class FlowMetricsStore:
         budget_max: int,
         failed: bool = False,
         fail_streak: int = 0,
+        budget_over_by_source: dict[str, int] | None = None,
+        budget_max_source: str | None = None,
+        budget_max_limit: int | None = None,
     ) -> None:
         if self._redis is None:
             return
@@ -480,6 +922,13 @@ class FlowMetricsStore:
             await self._redis.hincrby(
                 totals_key, "budget_over_count", budget_over_count
             )
+            # Overrun breakdown per source: field "budget_over:<source_key>".
+            # Zeros are not written — only non-zero ones are shown in the summary.
+            for source_key, count in (budget_over_by_source or {}).items():
+                if count:
+                    await self._redis.hincrby(
+                        totals_key, f"{_BUDGET_OVER_PREFIX}{source_key}", count
+                    )
             docs_lost = docs_lost_count(stats)
             if docs_lost:
                 await self._redis.hincrby(totals_key, "docs_lost", docs_lost)
@@ -495,6 +944,15 @@ class FlowMetricsStore:
             prev_budget_max = int(prev_budget) if prev_budget else 0
             if budget_max > prev_budget_max:
                 await self._redis.hset(totals_key, "budget_max", str(budget_max))
+                # The source and limit of the most expensive card — by the same race as the number.
+                await self._redis.hset(
+                    totals_key, "budget_max_source", budget_max_source or ""
+                )
+                await self._redis.hset(
+                    totals_key,
+                    "budget_max_limit",
+                    "" if budget_max_limit is None else str(budget_max_limit),
+                )
             # Broken passes (step 3): a single network failure in Telegram does not
             # go away — therefore it MUST be visible HERE, otherwise “distinguishing”
             # would degenerate into “hiding”. The counter per day + the longest streak.
@@ -528,6 +986,9 @@ class FlowMetricsStore:
             "cards_no_description": 0,
             "budget_over_count": 0,
             "budget_max": 0,
+            "budget_over_by_source": {},
+            "budget_max_source": None,
+            "budget_max_limit": None,
             "docs_lost": 0,
             "peak_rps": 0,
             "passes_failed": 0,
@@ -550,9 +1011,23 @@ class FlowMetricsStore:
 
         totals = {_decode(k): _decode(v) for k, v in (totals or {}).items()}
         endpoint = {_decode(k): int(_decode(v)) for k, v in (endpoint or {}).items()}
+        not_numeric = {
+            "by_endpoint_429",
+            "budget_over_by_source",
+            "budget_max_source",
+            "budget_max_limit",
+        }
         for key in empty:
-            if key == "by_endpoint_429":
+            if key in not_numeric:
                 continue
             empty[key] = int(totals.get(key, 0) or 0)
         empty["by_endpoint_429"] = endpoint
+        empty["budget_over_by_source"] = {
+            key[len(_BUDGET_OVER_PREFIX) :]: int(value)
+            for key, value in totals.items()
+            if key.startswith(_BUDGET_OVER_PREFIX) and int(value or 0)
+        }
+        empty["budget_max_source"] = totals.get("budget_max_source") or None
+        raw_limit = totals.get("budget_max_limit") or ""
+        empty["budget_max_limit"] = int(raw_limit) if raw_limit else None
         return empty

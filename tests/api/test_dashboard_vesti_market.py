@@ -13,11 +13,19 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.api import deps
 from src.api.cabinet import market_service
 from src.api.main import app
-from tests.api.test_dashboard_v2_layout import _async, _stub, _client  # noqa: F401
+from tests.api.conftest import FakeResult, FakeSession
+from tests.api.test_dashboard_v2_layout import (
+    SESS,
+    _async,
+    _stub,
+    _client,
+)  # noqa: F401
+from tests.api.test_tender_page import _tender
 
 _ROOT = Path(__file__).resolve().parents[2]
 _CSS = (_ROOT / "src/api/static/css/app.css").read_text(encoding="utf-8")
@@ -101,11 +109,11 @@ def test_market_tab_shows_four_dated_records(monkeypatch):
     b = _block(html)
     assert "Вчера опубликовано тендеров: 23 (RS 14, BA 0, ME 0, MK 9)" in b
     assert "Самые крупные тендеры недели:" in b
-    assert 'href="/app/tenders/11111111-1111-1111-1111-111111111111"' in b
+    assert 'href="/tender/11111111-1111-1111-1111-111111111111?lang=ru"' in b
     assert "Hemodijaliza" in b and "€12 774 456" in b and "KC Srbije" in b
     assert "Заключено договоров за 7 дней: 17, всего 182 998 486 RSD;" in b
     assert (
-        'href="/app/tenders/33333333-3333-3333-3333-333333333333"' in b
+        'href="/tender/33333333-3333-3333-3333-333333333333?lang=ru"' in b
         and "крупнейший: JKP Infostan, 99 590 741 RSD" in b
     )
     assert "В ваших областях: 12 новых, истекает 4" in b
@@ -170,6 +178,49 @@ def test_market_texts_in_sr_and_en(monkeypatch, lang, needle):
         "locale": lang,
     }
     assert needle in _block(c.get("/app?vesti=trziste").text)
+
+
+@pytest.mark.parametrize("lang", ["sr", "en"])
+def test_market_links_follow_session_language(monkeypatch, lang):
+    """The card links carry the session's interface language (the same axis as the chrome)."""
+    _stub(monkeypatch)
+    monkeypatch.setattr(market_service, "get_shared", _async(SHARED))
+    monkeypatch.setattr(market_service, "get_personal", _async(None))
+    c = _client()
+    app.dependency_overrides[deps.get_optional_session] = lambda: {
+        "uid": "u-1",
+        "tid": "t-1",
+        "locale": lang,
+    }
+    b = _block(c.get("/app?vesti=trziste").text)
+    assert f'href="/tender/11111111-1111-1111-1111-111111111111?lang={lang}"' in b
+    assert f'href="/tender/33333333-3333-3333-3333-333333333333?lang={lang}"' in b
+
+
+def test_market_links_lead_to_public_card_200_for_client(monkeypatch):
+    """Each "Top of the day"/"Largest" link opens for a logged-in client (not 404).
+
+    The links are literals from the fixture: 2 top rows + 1 largest award.
+    Previously they led to the cabinet /app/tenders/{id} without profile_id → 404 (#881).
+    """
+    html = _market_page(monkeypatch, SHARED, None).text
+    hrefs = re.findall(r'<a href="([^"]+)" class="vesti__link"', _block(html))
+    assert hrefs == [
+        "/tender/11111111-1111-1111-1111-111111111111?lang=ru",
+        "/tender/22222222-2222-2222-2222-222222222222?lang=ru",
+        "/tender/33333333-3333-3333-3333-333333333333?lang=ru",
+    ]
+    for href in hrefs:
+        tender_id = href.split("/tender/")[1].split("?")[0]
+        session = FakeSession(
+            results=[FakeResult(items=[_tender(id=tender_id)]), FakeResult(scalar=0)]
+        )
+        app.dependency_overrides[deps.get_session_factory] = lambda s=session: (
+            lambda: s
+        )
+        app.dependency_overrides[deps.get_optional_session] = lambda: SESS
+        resp = TestClient(app, follow_redirects=False).get(href)
+        assert resp.status_code == 200, href
 
 
 # --- service: daily cache ------------------------------------------------------

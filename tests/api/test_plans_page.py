@@ -478,3 +478,38 @@ def test_upgrade_no_payment_called():
         if any(kw in sql.lower() for kw in ("stripe", "payment", "charge", "invoice"))
     ]
     assert payment_related == []
+
+
+_AI_FULL_ROW_LABELS = {
+    "sr": "Potpuna analiza duge dokumentacije",
+    "ru": "Полный разбор длинной документации",
+    "en": "Full review of long documentation",
+}
+_AI_FILES_ROW_LABELS = {
+    "sr": "Datoteka dokumentacije u AI-analizi",
+    "ru": "Файлов документации в AI-разбор",
+    "en": "Documentation files in the AI review",
+}
+
+
+@pytest.mark.parametrize("lang", ["sr", "ru", "en"])
+def test_plans_page_no_full_review_promise(lang):
+    """Owner decision 22.10: "full analysis of long documentation" is not promised -
+    the step-by-step analysis is off for everyone (AI_STEPWISE=off, ai_stepwise NULL for 12 tenants).
+    """
+    client = _client()
+    resp = client.get("/plans", cookies={"lang": lang})
+    assert resp.status_code == 200
+    assert _AI_FULL_ROW_LABELS[lang] not in resp.text
+
+
+@pytest.mark.parametrize("lang", ["sr", "ru", "en"])
+def test_plans_page_files_row_stays_with_numbers(lang):
+    """The line "Documentation files in the AI analysis" is truthful (12 for Pro, 30 for Business) - it stays."""
+    client = _client()
+    resp = client.get("/plans", cookies={"lang": lang})
+    assert resp.status_code == 200
+    label = _AI_FILES_ROW_LABELS[lang]
+    assert label in resp.text
+    row = resp.text.split(label, 1)[1].split("</tr>", 1)[0]
+    assert ">12<" in row and ">30<" in row

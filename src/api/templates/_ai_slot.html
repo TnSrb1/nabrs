@@ -23,13 +23,14 @@
    have no context — then `lu` = None and we behave as before. #}
 {% set lu = ai_limits.by_level(level) if ai_limits is defined and ai_limits else None %}
 <div id="ai-slot-{{ level }}"
-     {% if mode == 'pending' %}hx-get="/app/tenders/{{ tender_id }}/status/{{ level }}?profile_id={{ profile_id }}&polls={{ polls }}" hx-trigger="every 3s" hx-target="this" hx-swap="outerHTML" hx-indicator="this"{% endif %}>
+     {% if mode == 'pending' %}hx-get="/app/tenders/{{ tender_id }}/status/{{ level }}?profile_id={{ profile_id }}&polls={{ polls }}{% if full %}&full=1{% endif %}" hx-trigger="every 3s" hx-target="this" hx-swap="outerHTML" hx-indicator="this"{% endif %}>
 {# The flash — only on the client’s action (the route passes `flash` on a limit refusal).
    It disappears by itself after ~6 s; the state remains below as a permanent line. #}
 {% if flash %}{% include "_flash_limit.html" %}{% endif %}
 {% if mode == 'content' %}
   {% if output %}
   {{ render_artifact(level, output) }}
+  {% include "_ai_full_offer.html" %}
   {% elif lu and lu.state in ('exhausted', 'demo_exhausted') %}
   {# The limit is exhausted ALREADY before the click: the “Generate” button would lead to a refusal.
      The state lives in the button itself — a client who returns an hour later sees the cause
@@ -44,7 +45,7 @@
   {% else %}
   <div class="empty-state">
     <p class="empty-state__title">{{ t['slot_empty_' ~ level] }}</p>
-    <p class="empty-state__hint">{{ t.slot_empty_hint }}</p>
+    <p class="empty-state__hint">{{ t.slot_empty_hint_slow if slow_levels is defined and slow_levels and slow_levels.get(level) else t.slot_empty_hint }}</p>
     <div class="empty-state__actions">
       <button type="button" class="btn-primary" hx-post="{{ _post_url }}" hx-target="#ai-slot-{{ level }}" hx-swap="outerHTML" hx-indicator="this">{{ t['slot_cta_' ~ level] }}</button>
     </div>

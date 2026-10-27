@@ -75,6 +75,10 @@
 {% endmacro %}
 
 {% macro requirements_block(output) %}
+{# Coverage of the analysis: how many documentation files were read (written by analyze_for_tenant,
+   including for the regular non-step-by-step analysis; old cache records do not have it). #}
+{% set _cov = ai_coverage_line(output.coverage, t) %}
+{% if _cov %}<p class="text-xs text-slate-600 mt-4" data-ai-coverage>📎 {{ _cov }}</p>{% endif %}
 {# Requirements journal of the step-wise analysis (stepwise): each requirement — with a link to
    document and a verbatim fragment. The code writes it, not the model; the regular analysis has no such block. #}
 {% if output.requirements %}

@@ -93,8 +93,11 @@ class _CostedAdapter(SourceAdapter):
 
 @pytest.mark.asyncio
 async def test_per_tender_request_delta_matches_real_httpx_log(monkeypatch):
-    """The card 'cheap' costs 2 requests, 'pricey' — 16 (the brief's fact: “4 PRs brought the card from 1 to 16 requests, nobody noticed”) — the sum of the delta BEFORE/AFTER __anext__() must match the really logged lines."""
-    adapter = _CostedAdapter([("cheap", 2), ("pricey", 17)])
+    """Card 'cheap' costs 2 requests, 'pricey' costs 35 (cap 34 = 4 + 30 files
+    since 21.10.2026; earlier 16 with a cap of 12, a brief fact: "4 PRs took a card from 1
+    to 16 requests") — the sum of the delta BEFORE/AFTER __anext__() must match the really
+    logged lines."""
+    adapter = _CostedAdapter([("cheap", 2), ("pricey", 35)])
     session = _FakeSession()
     worker = _make_worker(session, adapter)
 
@@ -111,20 +114,21 @@ async def test_per_tender_request_delta_matches_real_httpx_log(monkeypatch):
     ingest_logger.addHandler(handler)
     ingest_logger.setLevel(logging.WARNING)
     try:
-        result = await worker._ingest(adapter, "fake", since=None)
+        # jnportal: the fake's URLs are jnportal's, and its budget is checked.
+        result = await worker._ingest(adapter, "jnportal", since=None)
     finally:
         ingest_logger.removeHandler(handler)
         ingest_logger.setLevel(prev_level)
 
-    assert result.request_stats.total == 19  # 2 + 17 — the real log, not an estimate
-    assert result.budget_max == 17
-    # 'cheap' — 2 requests at a budget of 4, silent; 'pricey' — 17 at a budget of 16
-    # (4 per card + 12 files, the ceiling), the excess is exactly one.
+    assert result.request_stats.total == 37  # 2 + 35 — a real log, not an estimate
+    assert result.budget_max == 35
+    # 'cheap' — 2 requests at a budget of 4, quiet; 'pricey' — 35 at a budget of 34
+    # (4 per card + 30 files, the cap), exactly one overrun.
     assert result.budget_over_count == 1
     assert any(
         "950123" not in m for m in caplog_records
     )  # sanity: the list is non-empty — ok
-    assert any("pricey" in m and "17" in m for m in caplog_records)
+    assert any("pricey" in m and "35" in m for m in caplog_records)
 
 
 @pytest.mark.asyncio
@@ -208,10 +212,87 @@ async def test_page_request_is_not_charged_to_the_next_card():
     adapter = _PagedAdapter([])
     worker = _make_worker(_FakeSession(), adapter)
 
-    result = await worker._ingest(adapter, "fake", since=None)
+    result = await worker._ingest(adapter, "jnportal", since=None)
 
     assert result.request_stats.total == 10  # 1 token + 1 page + 8 card
     assert result.budget_over_count == 0
     assert (
         result.budget_max == 8
     )  # the most expensive card of the day, even within the budget
+
+
+# --------------------------------------------------------------------------- #
+#  Per-source budget (card-budget-per-source): windows as in production on 21.10.2026
+#  (docs/reports/TESTING_card-budget-per-source.md, section 2). Expectations are
+#  literals from the measurement, not from the budget dict.
+# --------------------------------------------------------------------------- #
+_BIH_LIST = "https://www.src-ejn.example.invalid/api/Announcement/Search"
+_WB_LIST = (
+    "https://search.src-wb.example.invalid/api/v2/procnotices?format=json&rows=500"
+)
+_WB_ROBOTS = "https://search.src-wb.example.invalid/robots.txt"
+
+
+class _WindowAdapter(_CostedAdapter):
+    """Each tender's window is an EXPLICIT URL list (as in the production log), not N
+    identical requests: the window shape matters for subtracting list pages."""
+
+    async def fetch_batch(self, since):
+        for uid, urls in self._items:
+            for url in urls:
+                _log_one(url)
+            yield _raw(uid)
+
+
+@pytest.mark.asyncio
+async def test_bih_list_pages_are_not_charged_to_its_one_request_card():
+    """Fact 21.10, card 1800928: window 7 = 6 list pages + 1 card.
+    A bih card costs 1 request; with a budget of 4 for everything that is a false overrun.
+    """
+    card = "https://docs.src-ejn.example.invalid/Procurement/{}.html"
+    adapter = _WindowAdapter(
+        [
+            ("1800928", [_BIH_LIST] * 6 + [card.format("a1")]),
+            ("1800895", [_BIH_LIST] * 5 + [card.format("a2")]),
+        ]
+    )
+    adapter.source_key = "bih_enabavke"
+    worker = _make_worker(_FakeSession(), adapter)
+
+    result = await worker._ingest(adapter, "bih_enabavke", since=None)
+
+    assert result.budget_over_count == 0
+    assert result.budget_max == 1  # the most expensive card of the day — 1 request
+    assert result.budget_max_source == "bih_enabavke"
+
+
+@pytest.mark.asyncio
+async def test_worldbank_list_pages_cost_nothing_to_its_card():
+    """Fact 21.10, OP00475794: window 6 = robots + 5 list GETs; card 0.
+    A list item is the card — there is no separate request for it."""
+    adapter = _WindowAdapter([("OP00475794", [_WB_ROBOTS] + [_WB_LIST] * 5)])
+    adapter.source_key = "worldbank"
+    worker = _make_worker(_FakeSession(), adapter)
+
+    result = await worker._ingest(adapter, "worldbank", since=None)
+
+    assert result.budget_over_count == 0
+    assert result.budget_max == 0
+
+
+@pytest.mark.asyncio
+async def test_source_without_measurement_is_not_checked_against_jnportal():
+    """A source without a measurement: 6 requests per card are NOT an overrun (no budget),
+    but the price counts toward budget_max, with no limit."""
+    adapter = _WindowAdapter(
+        [("ebrd-1", [f"https://www.ebrd.com/tender/{i}" for i in range(6)])]
+    )
+    adapter.source_key = "ebrd"
+    worker = _make_worker(_FakeSession(), adapter)
+
+    result = await worker._ingest(adapter, "ebrd", since=None)
+
+    assert result.budget_over_count == 0
+    assert result.budget_max == 6
+    assert result.budget_max_source == "ebrd"
+    assert result.budget_max_limit is None
