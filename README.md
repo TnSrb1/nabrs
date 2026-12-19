@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.12-1f3760?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-proprietary-c07f1a?style=flat-square)](LICENSE)
 
-[Live app](https://app.nab.rs) · [Architecture](docs/ARCHITECTURE.md) · [Diagrams](docs/diagrams/architecture.svg) · [AI pipeline](docs/AI_PIPELINE.md) · [Agentic delivery](docs/AGENTIC_DELIVERY.md) · [Decisions (ADR)](docs/DECISIONS.md) · [Code map](docs/CODE_MAP.md) · [Database schema](docs/DB_SCHEMA.md)
+[Live app](https://nab.rs) · [Architecture](docs/ARCHITECTURE.md) · [Diagrams](docs/diagrams/architecture.svg) · [AI pipeline](docs/AI_PIPELINE.md) · [Agentic delivery](docs/AGENTIC_DELIVERY.md) · [Decisions (ADR)](docs/DECISIONS.md) · [Code map](docs/CODE_MAP.md) · [Database schema](docs/DB_SCHEMA.md)
 
 <br>
 
@@ -194,7 +194,7 @@ Tests that need the unpublished connectors, deployment files or operational data
 
 ## Contact
 
-- Live app: [app.nab.rs](https://app.nab.rs)
+- Live app: [nab.rs](https://nab.rs)
 - Telegram bot: [@nabrs_bot](https://t.me/nabrs_bot)
 - Project channel (news and beta testing): [t.me/nabrs_news](https://t.me/nabrs_news)
 
